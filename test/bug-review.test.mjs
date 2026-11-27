@@ -233,6 +233,27 @@ test('a clean review merges the fix into master with --no-ff, closes the bug, re
   assert.equal(e.outcome, 'merged');
 });
 
+// The fault of 2026-11-27 (gulnya/music-test-inputs-stale-task): gulnya's commit-msg hook asks a merge touching its
+// music engine for a `Research:` line, and the merge's fixed message carried none, so the clean fix never merged. The
+// fix's commits' trailers ride on the merge, each once, in the order first written.
+test('the merge message carries the trailers of the fix\'s commits, each once, so a hook asking for one lets it in', async () => {
+  const w = await bugWorkspace();
+  writeFileSync(join(w.tree, 'tiles.txt'), 'cache: one hour, said twice\n');
+  gitCommitAll(w.tree, 'the hour named\n\nResearch: none new; comments only (kirunak/bugs/stale-tiles.md)\nSee-also: forecast.md');
+  writeFileSync(join(w.tree, 'tiles.txt'), 'cache: one hour\n');
+  gitCommitAll(w.tree, 'the hour again\n\nResearch: none new; comments only (kirunak/bugs/stale-tiles.md)');
+  w.head = git(w.fix, 'rev-parse', BRANCH);
+  const hook = join(w.hub, '.git', 'hooks', 'commit-msg');
+  writeFileSync(hook, '#!/bin/sh\ngrep -qE "^Research: .+" "$1" || { echo "no Research line" >&2; exit 1; }\n', { mode: 0o755 });
+  // Absolute, so the hook runs wherever the merge is made, the hub's checkout or a temporary worktree of it.
+  git(w.hub, 'config', 'core.hooksPath', dirname(hook));
+  w.ws.seams.runner = fakeRunner(({ head, base }) => answer('clean', head, base));
+  const r = await review({ ws: w.ws, id: BUG, via: 'mod', processes: NOBODY });
+  assert.equal(r.outcome, 'merged', JSON.stringify(r));
+  const body = git(w.hub, 'log', '-1', '--format=%B', r.merged);
+  assert.match(body, /^Merge bug\/stale-tiles: Stale map tiles \(the bug hub\/stale-tiles, its review .* clean, by Review & merge\)\n\nResearch: none new; comments only \(kirunak\/bugs\/stale-tiles\.md\)\nSee-also: forecast\.md$/);
+});
+
 // gulnya/worktree-sweep-keeps-stale AC-6, the owner's ruling 2026-11-16 ("Remove it at Review & merge"): the plugins
 // are asked before the merge, so the games-core cache worktrees (weather's, another repo than the fix's) only the fix's
 // worktree or its branch's lock pinned go with the fix's worktree; one another lock pins, and one already free, stay.
