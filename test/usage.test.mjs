@@ -229,8 +229,9 @@ test('k usage over a range that holds a week reset counts the new week\'s rises 
 test('k usage names a mid-week reset of the allowance, a fall by more than half with the same week reset, and each climb (gulnya/usage-limit-hides-midweek-reset)', async (t) => {
   const w = await withUsage(t, { weekStart: LONDON, limitsLog: './rate-limits.log' });
   const fx = transcripts(w.root);
-  // 97% by the evening, 22 hours with no line while the agent's call at 2026-10-20T10:01 ran, then 41% with the same
-  // reset, and a climb to 99% (seen 2026-11-25..29: the line read "peaked at 99%").
+  // 97% by the evening, 22 hours with no line while the agent's call at 2026-10-20T10:01 ran (the tracker refused the
+  // readings until review-1 finding 1), then 41% with the same reset, and a climb to 99% (seen 2026-11-25..29: the line
+  // read "peaked at 99%").
   const W = '2026-10-25T15:00:00Z';
   const log = (rows) => writeFileSync(join(w.hub, 'kirunak', 'rate-limits.log'), rows.map(([at, wk]) => `${at}\t${wk}\t-1\tbusy\t${W}\t-`).join('\n') + '\n');
   const line = () => {
@@ -239,11 +240,12 @@ test('k usage names a mid-week reset of the allowance, a fall by more than half 
     return r.stdout.split('\n')[4];
   };
   log([['2026-10-18T15:00:00Z', 5], ['2026-10-19T22:15:00Z', 97], ['2026-10-20T20:15:00Z', 41], ['2026-10-24T15:00:00Z', 97], ['2026-10-25T08:00:00Z', 99]]);
-  // 5 to 97, then 41 to 97 and 2 more, no call between; the allowance 97 + 99 - 41 points
-  assert.equal(line(), 'weekly limit: 97% by 2026-10-19 22:15, reset mid-week (no reading for 22 h), then 99%; about 1.6 weeks of the allowance; 150 points rose with no local call (claude.ai, cloud, another machine)');
+  // 5 to 97, then 41 to 97 and 2 more, no call between; the allowance 97 + 99 points, since the 41 were used after the
+  // reset (review-1 finding 2)
+  assert.equal(line(), 'weekly limit: 97% by 2026-10-19 22:15, reset mid-week (no log line for 22 h), then 99%; about 2.0 weeks of the allowance; 150 points rose with no local call (claude.ai, cloud, another machine)');
   // a gap with no call in it is not named, nor one of 6 hours or less
   log([['2026-10-18T15:00:00Z', 5], ['2026-10-20T11:00:00Z', 60], ['2026-10-20T20:00:00Z', 20], ['2026-10-21T00:00:00Z', 30]]);
-  assert.equal(line(), 'weekly limit: 60% by 2026-10-20 11:00, reset mid-week, then 30%; about 0.7 weeks of the allowance; 10 points rose with no local call (claude.ai, cloud, another machine)');
+  assert.equal(line(), 'weekly limit: 60% by 2026-10-20 11:00, reset mid-week, then 30%; about 0.9 weeks of the allowance; 10 points rose with no local call (claude.ai, cloud, another machine)');
   // a fall by half or less is a session's late reading, no reset; with none the line is as before (5 to 80, then 80 to 90)
   log([['2026-10-18T15:00:00Z', 5], ['2026-10-19T22:15:00Z', 80], ['2026-10-20T20:15:00Z', 40], ['2026-10-24T15:00:00Z', 90]]);
   assert.equal(line(), 'weekly limit: peaked at 90%; 85 points rose with no local call (claude.ai, cloud, another machine)');

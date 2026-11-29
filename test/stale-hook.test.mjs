@@ -1,7 +1,8 @@
 // The stale-session hook and the rate-limit line (gulnya/k-usage S-3: AC-3, AC-4, D-4, D-5, D-8): the hook speaks once,
 // past both the gap and the context, naming `k handoff <id>` with a task and "start fresh" without; it never blocks and
 // lets every prompt it cannot read through silent; k install wires it once on UserPromptSubmit; the status line's
-// tracker appends the limits log's line on a change only, and only forward within a window (gulnya/limits-log-flaps);
+// tracker appends the limits log's line on a change only, and only forward within a window (gulnya/limits-log-flaps)
+// but for a fall by more than half, a reset of the allowance (gulnya/usage-limit-hides-midweek-reset);
 // Quad Damage still finds its log under bugs.limitsLog.
 // Fixtures only, never this machine's transcripts.
 import { test } from 'node:test';
@@ -217,6 +218,22 @@ test('the tracker over sessions holding different readings: one behind writes no
   track(LIMITS('behind', 90, null, 11), bare, at(1));
   track(LIMITS('new', 3, null, 1), bare, at(2));
   assert.equal(readFileSync(bareLog, 'utf8'), '2026-10-27T22:00:00Z\t92\t12\tidle\n2026-10-27T22:02:00Z\t3\t1\tnew\t-\t-\n');
+});
+
+test('the tracker logs a mid-week reset of the allowance, a fall by more than half with the same week reset, and the climb after it (gulnya/usage-limit-hides-midweek-reset, review-1 finding 1)', () => {
+  const home = tmp(), log = join(home, 'rate-limits.log');
+  const iso = (s) => new Date(s * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const W = 1793545200, F = 1793142600;
+  const at = (h) => new Date(Date.parse('2026-10-25T22:00:00Z') + h * 60 * MIN);
+  track(LIMITS('busy', 97, W, 20, F), home, at(0));
+  track(LIMITS('late', 60, W, 20, F), home, at(1)); // a fall by half or less: a session behind, nothing
+  track(LIMITS('busy', 40, W, 20, F), home, at(22)); // the allowance reset mid-week: written (seen 2026-11-26: refused)
+  track(LIMITS('busy', 41, W, 20, F), home, at(23)); // the climb after it: written
+  assert.equal(readFileSync(log, 'utf8'), [
+    `2026-10-25T22:00:00Z\t97\t20\tbusy\t${iso(W)}\t${iso(F)}`,
+    `2026-10-26T20:00:00Z\t40\t20\tbusy\t${iso(W)}\t${iso(F)}`,
+    `2026-10-26T21:00:00Z\t41\t20\tbusy\t${iso(W)}\t${iso(F)}`,
+  ].join('\n') + '\n');
 });
 
 test('an idle session left open across the week reset never takes the log back, with no reset time or only the busy session\'s (gulnya/limits-log-flaps AC-2, review-1 finding 1)', () => {
