@@ -97,7 +97,7 @@ test("tasks.txt splits a task's no-step row into its five kinds under it, and ta
   const { out, r } = await day();
   assert.equal(r.status, 0, r.stderr);
   const tasks = readFileSync(join(out, 'tasks.txt'), 'utf8');
-  const rows = tasks.trim().split('\n').slice(1).map((l) => /^(\s*\S.*?)\s+([\d.]+)M\s+([\d.]+)%\s+(\d+) calls$/.exec(l)).map((m) => [m[1], Number(m[4])]);
+  const rows = tasks.trim().split('\n').slice(1).filter((l) => !/^ {6}\S/.test(l)).map((l) => /^(\s*\S.*?)\s+([\d.]+)M\s+([\d.]+)%\s+(\d+) calls$/.exec(l)).map((m) => [m[1], Number(m[4])]);
   assert.deepEqual(rows, [
     [T, 17],
     ['  no step', 16],
