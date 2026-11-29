@@ -1,14 +1,16 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
-import { devNull } from 'node:os';
+import {
+  chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmdirSync, statSync, utimesSync, writeFileSync,
+} from 'node:fs';
+import { devNull, homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   commandOf, costOf, count, EFFORTS as HOOK_EFFORTS, familyOf as hookFamily, message, modelOf, notificationOf, prune, readState, runEnd,
-  rungFor, signatureOf, statePath, unfitFor, withState,
+  redirectOf, rungFor, signatureOf, statePath, unfitFor, withState,
 } from '../hooks/escalate-state.mjs';
 import { ancestry, nested, override } from '../hooks/kirunak-escalate.mjs';
 import { escalationFile } from '../hooks/kirunak-freeze.mjs';
@@ -348,7 +350,24 @@ test('modelOf: the recorded model, else the transcript\'s newest; a subagent\'s 
 test('notificationOf reads a background command\'s end (S-1 §8); any other prompt is null', () => {
   const n = notificationOf('<task-notification>\n<task-id>bxo7</task-id>\n<output-file>/t/bxo7.output</output-file>\n<status>failed</status>\n<summary>Background command "Run "quoted" tests" failed with exit code 4</summary>\n</task-notification>');
   assert.deepEqual(n, { status: 'failed', outputFile: '/t/bxo7.output', description: 'Run "quoted" tests', code: 4 });
+  // A call with no description is named by its command, its &, < and > written as entities, as Claude Code does (AC-6).
+  const c = notificationOf('<task-notification>\n<output-file>/t/b.output</output-file>\n<status>failed</status>\n<summary>Background command "cd /r &amp;&amp; ./gradlew test 2&gt;&amp;1 &lt; /dev/null &amp;amp;" failed with exit code 1</summary>\n</task-notification>');
+  assert.equal(c.description, 'cd /r && ./gradlew test 2>&1 < /dev/null &amp;');
   assert.equal(notificationOf('please run the tests'), null);
+});
+
+test('redirectOf names the file a command sends its output to, from its leading cd or the call\'s cwd; none, stderr only or /dev/null is null (AC-6)', () => {
+  const hl = 'node ~/t/heavy-lock.mjs run --session s --what "a > b" -- ./gradlew test';
+  assert.equal(redirectOf(hl, '/w'), null, 'a > inside quotes is no redirection');
+  assert.equal(redirectOf(`cd /r && ${hl} > out/g.txt 2>&1`, '/w'), '/r/out/g.txt');
+  assert.equal(redirectOf(`${hl} >> g.txt`, '/w'), '/w/g.txt');
+  assert.equal(redirectOf(`cd ~/r && ${hl} &> /tmp/a.txt`), '/tmp/a.txt');
+  assert.equal(redirectOf(`${hl} > ~/a.txt`), join(homedir(), 'a.txt'));
+  assert.equal(redirectOf(`${hl} > a.txt`), null, 'a relative path with no cwd is unknown');
+  assert.equal(redirectOf(`${hl} > /tmp/first 1> /tmp/last`), '/tmp/last', 'the last one wins');
+  assert.equal(redirectOf(`${hl} 2> /tmp/err.txt`, '/w'), null);
+  assert.equal(redirectOf(`${hl} > /dev/null 2>&1`, '/w'), null);
+  assert.equal(redirectOf(`${hl} 2>&1 | tail -50`, '/w'), null, 'a pipe leaves its output on the call');
 });
 
 test('prune removes state files untouched for 14 days and leaves config.json and fresh ones', () => {
@@ -583,6 +602,63 @@ test('a background build is noted at launch and counted from its notification an
     } else assert.equal(r.stdout, '');
   }
 });
+
+// AC-6 (gulnya/usage-improve-11-29): heavy-lock.mjs itself, run as a session runs it with run_in_background, on a
+// stand-in ./gradlew that fails one test the way Gradle prints it, with a lock folder of its own (HEAVY_LOCK_HOME), never
+// the live lock. Claude Code's notification names the job by its description, else by its command, with &, < and >
+// written as entities, and its output file holds nothing when the command sends its output to a file of its own. The
+// script is HEAVY_LOCK_SCRIPT's, else a gulnya checkout's beside this one; with neither, the test is skipped.
+const HEAVY_LOCK = process.env.HEAVY_LOCK_SCRIPT || join(homedir(), 'sources', 'gulnya', 'tools', 'heavy-lock.mjs');
+const entities = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+test('heavy-lock.mjs failing the same test in the background, after an edit twice, fires: noted by description, by its command, or sending its output to a file (AC-6)',
+  { skip: !existsSync(HEAVY_LOCK) && `no heavy-lock.mjs at ${HEAVY_LOCK}` }, () => {
+    const cases = [
+      { label: 'by its description', description: 'Run the engine tests through the heavy lock' },
+      { label: 'by its command' },
+      { label: 'its output in a file of its own', description: 'Run the engine tests into a file', redirect: 'out/gradle.txt' },
+    ];
+    for (const { label, description, redirect } of cases) {
+      const h = makeHome();
+      hook(start('claude-opus-5-5'), h.home);
+      const repo = join(h.top, 'words');
+      mkdirSync(join(repo, 'out'), { recursive: true });
+      writeFileSync(join(repo, 'gradlew'), `#!/bin/sh\nprintf '%s\\n' ${GRADLE_FAIL.split('\n').slice(1, -1).map((l) => `'${l.replace(/'/g, '\'\\\'\'')}'`).join(' ')}\nexit 1\n`);
+      chmodSync(join(repo, 'gradlew'), 0o755);
+      const args = ['run', '--session', 's1', '--expect-minutes', '1', '--max-minutes', '2', '--what', 'words engine tests', '--', './gradlew', ':engine:jvmTest'];
+      const command = `cd ${repo} && node ${HEAVY_LOCK} ${args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')}${redirect ? ` > ${redirect} 2>&1` : ''}`;
+      let n = 0;
+      const job = () => {
+        freeze({
+          session_id: 's1', cwd: h.top, hook_event_name: 'PreToolUse', tool_name: 'Bash',
+          tool_input: { command, ...(description ? { description } : {}), run_in_background: true },
+        }, h.home);
+        const output = join(h.top, `job${++n}.output`);
+        writeFileSync(output, '');
+        const fd = openSync(redirect ? join(repo, redirect) : output, 'w');
+        const r = spawnSync(process.execPath, [HEAVY_LOCK, ...args], {
+          cwd: repo, stdio: ['ignore', fd, fd], timeout: 60_000,
+          env: cleanEnv({ HEAVY_LOCK_HOME: join(h.top, 'heavy'), HEAVY_LOCK_K: join(h.top, 'no-k'), KIRUNAK_HOME: h.home }),
+        });
+        closeSync(fd);
+        assert.equal(r.status, 1, label);
+        return hook({
+          session_id: 's1', hook_event_name: 'UserPromptSubmit',
+          prompt: `<task-notification>\n<task-id>bjob${n}</task-id>\n<tool-use-id>toolu_0${n}</tool-use-id>\n<output-file>${output}</output-file>\n<status>failed</status>\n<summary>Background command "${entities(description ?? command)}" failed with exit code 1</summary>\n</task-notification>`,
+        }, h.home);
+      };
+      assert.equal(job().stdout, '', label);
+      assert.deepEqual(Object.values(h.state().failures).map((f) => f.label), ['ScoreTest > adds a word\'s letters()'], label);
+      freeze(edit(), h.home);
+      assert.equal(job().stdout, '', label);
+      freeze(edit(), h.home);
+      const r = job();
+      assert.match(textOf(r) ?? '', /^kirunak: ScoreTest > adds a word's letters\(\) failed again after 2 fixes\./, label);
+      assert.deepEqual(h.log().map((l) => l.trigger), ['hook fired'], label);
+      assert.deepEqual(h.state().background, {}, label);
+      assert.ok(!existsSync(join(h.top, 'heavy', 'heavy.lock')), `the test's own lock is released (${label})`);
+    }
+  });
 
 // ---- k run's push (S-2 design R7.2, E-16; S-7) ----
 
