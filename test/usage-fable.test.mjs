@@ -45,7 +45,7 @@ outputs: steps/S-6/report.md
 `;
 
 // The repo `weather` with the task's plan.md and progress.md (`lines`); events.jsonl's rows in home.
-function world(lines, { events = [], sessions = {} } = {}) {
+function world(lines, { events = [], sessions = {}, hook = [] } = {}) {
   const src = tempDir(), home = tempDir();
   const dir = join(src, 'weather', 'kirunak', 'tasks', 'radar');
   mkdirSync(dir, { recursive: true });
@@ -54,6 +54,7 @@ function world(lines, { events = [], sessions = {} } = {}) {
   mkdirSync(join(home, 'sessions'), { recursive: true });
   for (const [id, f] of Object.entries(sessions)) writeFileSync(join(home, 'sessions', `${id}.json`), JSON.stringify(f));
   if (events.length) writeFileSync(join(home, 'events.jsonl'), events.map((e) => JSON.stringify(e)).join('\n') + '\n');
+  if (hook.length) writeFileSync(join(home, 'escalate.log'), hook.map((e) => JSON.stringify(e)).join('\n') + '\n');
   const roots = rootsOf({ repos: [{ name: 'weather', root: join(src, 'weather') }], compact: { alsoIn: [] } });
   return { home, tasks: readTasks(roots, { zone: 'UTC' }) };
 }
@@ -91,11 +92,14 @@ test('a review step, and a step whose what names a review, are reviews (AC-13)',
   assert.match(out, /design 0, review 2, escalation 0/);
 });
 
-test('a fable-step agent, and a step run on a Fable rung by k run, are escalations; a design agent is a design (AC-13)', () => {
+test('a fable-step agent after a hook block, and a step run on a Fable rung by k run, are escalations; a design agent is a design (AC-13)', () => {
   const w = world([
     `2026-11-18 10:00 S-2 started (session ${S1})`, '2026-11-18 11:00 S-2 finished',
     `2026-11-18 12:00 S-6 started (session ${S2})`, '2026-11-18 12:30 S-6 finished',
-  ], { events: [{ time: '2026-11-18T12:30:00.000Z', kind: 'escalated-run', task: TASK, step: 'S-6', rung: { model: 'fable', effort: 'high', mode: 'build' }, phase: 'build', passed: true }] });
+  ], {
+    events: [{ time: '2026-11-18T12:30:00.000Z', kind: 'escalated-run', task: TASK, step: 'S-6', rung: { model: 'fable', effort: 'high', mode: 'build' }, phase: 'build', passed: true }],
+    hook: [{ time: '2026-11-18T10:04:00.000Z', session: S1, agent: null, task: TASK, step: 'S-2', trigger: 'hook blocked', rung: { from: 'opus', to: 'fable' } }],
+  });
   const out = run(w, [
     ...calls(S1, '10:01', 2, { model: 'claude-opus-5-5' }),
     ...calls(S1, '10:05', 5, { sub: 'a1', agentType: 'fable-step', desc: 'take over the failing build' }),
@@ -139,4 +143,39 @@ test('a design step with no later cover and no restart is not redone; a headless
   const out = run(w, calls(S1, '10:01', 3));
   assert.match(row(out, 'S-4'), / {2}3 calls {2}first 40k {2}design$/, out);
   assert.match(out, /designs redone 0$/m);
+});
+
+// gulnya/fable-roles-call-design-escalation: a fable-step agent is an escalation only after a climb of its task and step
+// in the hour before it started (escalate.log's hook fired or blocked, or a k run climb in events.jsonl); else it is
+// judged by its description as any other Fable agent is.
+test('a fable-step agent with no climb before it is a design, or a review when its description names one', () => {
+  const w = world([`2026-11-18 10:00 S-2 started (session ${S1})`, '2026-11-18 11:00 S-2 finished'], {
+    // A block of another step, and one of this step over an hour before: neither makes it an escalation.
+    hook: [
+      { time: '2026-11-18T10:03:00.000Z', session: S2, agent: null, task: TASK, step: 'S-6', trigger: 'hook blocked' },
+      { time: '2026-11-18T08:30:00.000Z', session: S1, agent: null, task: TASK, step: 'S-2', trigger: 'hook fired' },
+    ],
+  });
+  const out = run(w, [
+    ...calls(S1, '10:05', 4, { sub: 'f1', agentType: 'fable-step', desc: 'design the tile store' }),
+    ...calls(S1, '10:30', 2, { sub: 'f2', agentType: 'fable-step', desc: 'review the S-2 diff' }),
+  ]);
+  const rs = out.split('\n').filter((l) => l.startsWith(`${TASK}  agent fable-step (S-2)`));
+  assert.equal(rs.length, 2, out);
+  assert.match(rs.find((l) => / {2}4 calls /.test(l)) ?? '', / design$/, out);
+  assert.match(rs.find((l) => / {2}2 calls /.test(l)) ?? '', / review$/, out);
+  assert.match(out, /design 1, review 1, escalation 0/);
+});
+
+test('a fable-step agent after a k run climb of its step, or a hook fire in its session, is an escalation', () => {
+  const w = world([`2026-11-18 10:00 S-2 started (session ${S1})`, '2026-11-18 11:00 S-2 finished'], {
+    events: [{ time: '2026-11-18T10:02:00.000Z', kind: 'escalate', trigger: 'k run failure count', task: TASK, step: 'S-2', failures: 2, from: { model: 'opus' }, to: { model: 'fable' } }],
+  });
+  const out = run(w, calls(S1, '10:05', 3, { sub: 'f1', agentType: 'fable-step', desc: 'design the tile store' }));
+  assert.match(row(out, 'agent fable-step (S-2)'), / escalation$/, out);
+
+  // A session with no task: the hook's fire in the same session is the climb.
+  const w2 = world([], { hook: [{ time: '2026-11-18T10:01:00.000Z', session: S3, agent: null, task: null, step: null, trigger: 'hook fired' }] });
+  const out2 = run(w2, calls(S3, '10:05', 3, { sub: 'f9', agentType: 'fable-step', desc: 'take over the failing build' }));
+  assert.match(out2, /design 0, review 0, escalation 1/, out2);
 });
