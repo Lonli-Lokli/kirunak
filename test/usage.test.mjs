@@ -127,7 +127,8 @@ test('a transcript cut short or unreadable is skipped whole and counted, never a
   assert.equal(skipped.files.size, 3 + fx.refused);
   const rows = lines.map((l) => JSON.parse(l));
   // Since the week's start, the next week's too (k usage keeps [from, to) of them); the repeated message once.
-  assert.deepEqual(rows.map((r) => r.ts).sort(), ['2026-10-18T14:30:00.000Z', '2026-10-20T10:01:00.000Z', '2026-10-25T14:59:00.000Z', '2026-10-25T15:00:00.000Z']);
+  // A session's first prompt is a row of its own (gulnya/usage-improve-11-29 AC-5), left out here.
+  assert.deepEqual(rows.filter((r) => r.kind !== 'prompt').map((r) => r.ts).sort(), ['2026-10-18T14:30:00.000Z', '2026-10-20T10:01:00.000Z', '2026-10-25T14:59:00.000Z', '2026-10-25T15:00:00.000Z']);
   assert.ok(rows.every((r) => r.proj === 'weather'));
   assert.deepEqual(rows.filter((r) => r.sub).map((r) => [r.agentType, r.desc, r.model]), [['scout', 'find the code', 'claude-sonnet-5']]);
 });
@@ -142,7 +143,7 @@ test('k usage --to: the London week from the workspace, every file written, the 
     assert.ok(existsSync(join(out, f)), `${f} written`);
   }
   const calls = readFileSync(join(out, 'calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  assert.deepEqual(calls.map((c) => c.ts).sort(), ['2026-10-18T14:30:00.000Z', '2026-10-20T10:01:00.000Z', '2026-10-25T14:59:00.000Z']);
+  assert.deepEqual(calls.filter((c) => c.kind !== 'prompt').map((c) => c.ts).sort(), ['2026-10-18T14:30:00.000Z', '2026-10-20T10:01:00.000Z', '2026-10-25T14:59:00.000Z']);
   const summary = readFileSync(join(out, 'summary.txt'), 'utf8');
   // then each task's weight (AC-2), then the reviews' folder the usage-review skill reads (AC-6)
   assert.equal(r.stdout, `${summary}\n${readFileSync(join(out, 'tasks.txt'), 'utf8')}\nreviews: ${join(dirname(w.module), 'usage-reviews')}\n`);
@@ -191,7 +192,8 @@ test('k usage over a limits log that flaps between sessions counts each point of
   const r = k(w.home, ['usage', '--to', '2026-10-25T15:00:00Z'], { CLAUDE_CONFIG_DIR: fx.config });
   assert.equal(r.status, 0, r.stderr);
   // 2 up to 12, 1 more to 13 and 5 to 25; the flaps back up to 12 count nothing, nor does the rise across the call.
-  assert.equal(r.stdout.split('\n')[4], 'weekly limit: peaked at 25%; 8 points rose with no local call (claude.ai, cloud, another machine)');
+  // The three gaps of over 6 hours are named, the one with the call in it saying so (gulnya/usage-improve-11-29 E-2).
+  assert.equal(r.stdout.split('\n')[4], 'weekly limit: peaked at 25%; gaps in the log: no reading for 9 h after 2026-10-18 15:00, 36 h after 2026-10-19 00:00 (local calls in it), 12 h after 2026-10-20 12:00; 8 points rose with no local call (claude.ai, cloud, another machine)');
 });
 
 test('k usage over a range that holds a week reset counts the new week\'s rises from its own start (gulnya/limits-log-flaps AC-3, review-1 finding 2)', async (t) => {
@@ -220,9 +222,10 @@ test('k usage over a range that holds a week reset counts the new week\'s rises 
     assert.equal(r.status, 0, r.stderr);
     return r.stdout.split('\n')[4];
   };
-  // 10 to 90, then 5 in the new week from its 2; with no reset, 10 to 60, then 5 from 3
+  // 10 to 90, then 5 in the new week from its 2; with no reset, 10 to 60, then 5 from 3, the 23 hours with no line
+  // between named (gulnya/usage-improve-11-29 E-2)
   assert.equal(line('2026-10-21T00:00:00Z', '2026-10-22T00:00:00Z'), 'weekly limit: peaked at 90%; 15 points rose with no local call (claude.ai, cloud, another machine)');
-  assert.equal(line('2026-10-22T00:00:00Z', '2026-10-25T00:00:00Z'), 'weekly limit: peaked at 60%; 15 points rose with no local call (claude.ai, cloud, another machine)');
+  assert.equal(line('2026-10-22T00:00:00Z', '2026-10-25T00:00:00Z'), 'weekly limit: peaked at 60%; gaps in the log: no reading for 23 h after 2026-10-23 01:00; 15 points rose with no local call (claude.ai, cloud, another machine)');
   assert.equal(line('2026-10-25T00:00:00Z', '2026-10-25T01:00:00Z'), 'weekly limit: peaked at 94%; 0 points rose with no local call (claude.ai, cloud, another machine)');
 });
 
@@ -241,14 +244,45 @@ test('k usage names a mid-week reset of the allowance, a fall by more than half 
   };
   log([['2026-10-18T15:00:00Z', 5], ['2026-10-19T22:15:00Z', 97], ['2026-10-20T20:15:00Z', 41], ['2026-10-24T15:00:00Z', 97], ['2026-10-25T08:00:00Z', 99]]);
   // 5 to 97, then 41 to 97 and 2 more, no call between; the allowance 97 + 99 points, since the 41 were used after the
-  // reset (review-1 finding 2)
-  assert.equal(line(), 'weekly limit: 97% by 2026-10-19 22:15, reset mid-week (no log line for 22 h), then 99%; about 2.0 weeks of the allowance; 150 points rose with no local call (claude.ai, cloud, another machine)');
-  // a gap with no call in it is not named, nor one of 6 hours or less
+  // reset (review-1 finding 2). Each gap of over 6 hours is named after the allowance, as a gap in the log, never the
+  // reset's cause; the 22 hours with the call in them say so (gulnya/usage-improve-11-29 E-2).
+  assert.equal(line(), 'weekly limit: 97% by 2026-10-19 22:15, reset mid-week, then 99%; about 2.0 weeks of the allowance; gaps in the log: no reading for 31 h after 2026-10-18 15:00, 22 h after 2026-10-19 22:15 (local calls in it), 91 h after 2026-10-20 20:15, 17 h after 2026-10-24 15:00; 150 points rose with no local call (claude.ai, cloud, another machine)');
+  // a gap with no call in it is named too, without saying so; one of 6 hours or less is not
   log([['2026-10-18T15:00:00Z', 5], ['2026-10-20T11:00:00Z', 60], ['2026-10-20T20:00:00Z', 20], ['2026-10-21T00:00:00Z', 30]]);
-  assert.equal(line(), 'weekly limit: 60% by 2026-10-20 11:00, reset mid-week, then 30%; about 0.9 weeks of the allowance; 10 points rose with no local call (claude.ai, cloud, another machine)');
-  // a fall by half or less is a session's late reading, no reset; with none the line is as before (5 to 80, then 80 to 90)
+  assert.equal(line(), 'weekly limit: 60% by 2026-10-20 11:00, reset mid-week, then 30%; about 0.9 weeks of the allowance; gaps in the log: no reading for 44 h after 2026-10-18 15:00 (local calls in it), 9 h after 2026-10-20 11:00; 10 points rose with no local call (claude.ai, cloud, another machine)');
+  // a fall by half or less is a session's late reading, no reset; with none the line is as before (5 to 80, then 80 to 90),
+  // its gaps named
   log([['2026-10-18T15:00:00Z', 5], ['2026-10-19T22:15:00Z', 80], ['2026-10-20T20:15:00Z', 40], ['2026-10-24T15:00:00Z', 90]]);
-  assert.equal(line(), 'weekly limit: peaked at 90%; 85 points rose with no local call (claude.ai, cloud, another machine)');
+  assert.equal(line(), 'weekly limit: peaked at 90%; gaps in the log: no reading for 31 h after 2026-10-18 15:00, 22 h after 2026-10-19 22:15 (local calls in it), 91 h after 2026-10-20 20:15; 85 points rose with no local call (claude.ai, cloud, another machine)');
+});
+
+test('k usage names every gap of over 6 hours in the limits log, with or without a fall, near it or not, and says which had local calls (gulnya/usage-improve-11-29 E-2)', async (t) => {
+  const w = await withUsage(t, { weekStart: LONDON, limitsLog: './rate-limits.log' });
+  const fx = transcripts(w.root);
+  // the week's local calls: 2026-10-18T14:30 (before the logs below), 2026-10-20T10:01 (the agent's), 2026-10-25T14:59
+  const W = '2026-10-25T15:00:00Z';
+  const log = (rows) => writeFileSync(join(w.hub, 'kirunak', 'rate-limits.log'), rows.map(([at, wk]) => `${at}\t${wk}\t-1\tbusy\t${W}\t-`).join('\n') + '\n');
+  const line = () => {
+    const r = k(w.home, ['usage', '--to', W], { CLAUDE_CONFIG_DIR: fx.config });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout.split('\n')[4];
+  };
+  await t.test('a week with no fall names a 9-hour gap with no local call in it, as a gap only', () => {
+    log([['2026-10-21T00:00:00Z', 10], ['2026-10-21T09:00:00Z', 20], ['2026-10-21T10:00:00Z', 25]]);
+    assert.equal(line(), 'weekly limit: peaked at 25%; gaps in the log: no reading for 9 h after 2026-10-21 00:00; 15 points rose with no local call (claude.ai, cloud, another machine)');
+  });
+  await t.test('a 9-hour gap with the agent\'s call at 10:01 in it says so', () => {
+    log([['2026-10-20T02:00:00Z', 10], ['2026-10-20T11:00:00Z', 20]]);
+    assert.equal(line(), 'weekly limit: peaked at 20%; gaps in the log: no reading for 9 h after 2026-10-20 02:00 (local calls in it); 0 points rose with no local call (claude.ai, cloud, another machine)');
+  });
+  await t.test('a week with a fall names a 10-hour gap a day before it, apart from the reset', () => {
+    log([['2026-10-18T15:00:00Z', 5], ['2026-10-19T01:00:00Z', 50], ['2026-10-19T02:00:00Z', 60], ['2026-10-19T03:00:00Z', 70], ['2026-10-19T04:00:00Z', 20], ['2026-10-19T05:00:00Z', 30]]);
+    assert.equal(line(), 'weekly limit: 70% by 2026-10-19 03:00, reset mid-week, then 30%; about 1.0 weeks of the allowance; gaps in the log: no reading for 10 h after 2026-10-18 15:00; 75 points rose with no local call (claude.ai, cloud, another machine)');
+  });
+  await t.test('a week with no gap over 6 hours (6 exactly is not one) and no fall prints as before', () => {
+    log([['2026-10-21T00:00:00Z', 10], ['2026-10-21T05:00:00Z', 20], ['2026-10-21T11:00:00Z', 30]]);
+    assert.equal(line(), 'weekly limit: peaked at 30%; 20 points rose with no local call (claude.ai, cloud, another machine)');
+  });
 });
 
 test('k usage: the default week, --out, and a window that is not one refused', async (t) => {

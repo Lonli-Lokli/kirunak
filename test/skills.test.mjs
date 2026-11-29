@@ -66,7 +66,8 @@ test('the skills stay short', () => {
   // 82 since a fix's worktree gets the fix repo's localFiles copied in (the fault of 2026-11-25).
   assert.ok(read('skills/k-bug/SKILL.md').split('\n').length <= 82);
   assert.ok(read('skills/k-go-on/SKILL.md').split('\n').length <= 20);
-  assert.ok(read('skills/usage-review/SKILL.md').split('\n').length <= 60);
+  // 63 since Measure reads report.txt's two read lines against briefing builders with pointers (gulnya/usage-improve-11-29 AC-4).
+  assert.ok(read('skills/usage-review/SKILL.md').split('\n').length <= 63);
   assert.ok(read('skills/k-heavy/SKILL.md').split('\n').length <= 28);
 });
 
@@ -140,6 +141,15 @@ test('the usage review reads the stops by reason and task, fable.txt, the no-ste
   assert.match(write, /each task's no-step split/);
   assert.match(write, /the agents past 100 calls with their task and step/);
   assert.match(write, /"Slowest suites and jobs"[^]*the failed minutes per task and step, their share and the `checks over 3 minutes` lines/);
+});
+
+test('the usage review reads report.txt\'s two read lines every week and sets them against briefing builders with pointers (gulnya/usage-improve-11-29 AC-4, O-1)', () => {
+  const text = read('skills/usage-review/SKILL.md').replace(/\s+/g, ' ');
+  const measure = text.slice(text.indexOf('1. **Measure.**'), text.indexOf('2. **Compare.**'));
+  const write = text.slice(text.indexOf('5. **Write**'), text.indexOf('6. **Changes.**'));
+  assert.match(measure, /its two `read on files the agent never edits` lines \(builders, agents of 40 to 99 calls\)/);
+  assert.match(measure, /against the rule that a builder's brief carries pointers to the code[^.]*their shares/);
+  assert.match(write, /the two read lines/);
 });
 
 test('the README is its four parts and the licence line', () => {

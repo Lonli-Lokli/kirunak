@@ -179,3 +179,15 @@ test('a fable-step agent after a k run climb of its step, or a hook fire in its 
   const out2 = run(w2, calls(S3, '10:05', 3, { sub: 'f9', agentType: 'fable-step', desc: 'take over the failing build' }));
   assert.match(out2, /design 0, review 0, escalation 1/, out2);
 });
+
+// gulnya/usage-improve-11-29 AC-2: a hook row naming a step counts only for that task and step, even in the agent's own
+// session; by session alone only when the row names no step.
+test('a hook fire of another step in the same session leaves a fable-step agent a design; one of its own step climbs', () => {
+  const lines = [`2026-11-18 10:00 S-2 started (session ${S1})`, '2026-11-18 11:00 S-2 finished'];
+  const agent = calls(S1, '10:05', 3, { sub: 'f1', agentType: 'fable-step', desc: 'design the tile store' });
+  const fire = (step) => [{ time: '2026-11-18T10:02:00.000Z', session: S1, agent: null, task: TASK, step, trigger: 'hook fired' }];
+  const other = run(world(lines, { hook: fire('S-6') }), agent);
+  assert.match(row(other, 'agent fable-step (S-2)'), / design$/, other);
+  const own = run(world(lines, { hook: fire('S-2') }), agent);
+  assert.match(row(own, 'agent fable-step (S-2)'), / escalation$/, own);
+});

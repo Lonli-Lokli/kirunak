@@ -3,7 +3,8 @@ import {
   appendFileSync, closeSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmdirSync,
   statSync, unlinkSync, writeFileSync,
 } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import { homedir } from 'node:os';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { segments } from './kirunak-freeze.mjs';
 
 // The escalation hook's rules (approval.md §7), shared by hooks/kirunak-escalate.mjs, the
@@ -627,11 +628,40 @@ export function blockLines({ label, task, rung, subagent = false }) {
 
 const NOTES = 20;
 
+const STDOUT = new Set(['>', '>>', '1>', '1>>', '&>', '&>>', '>|']);
+const pathFrom = (dir, p) => {
+  const home = p === '~' || p.startsWith('~/') ? join(homedir(), p.slice(1)) : p;
+  if (isAbsolute(home)) return home;
+  return dir ? resolve(dir, home) : null;
+};
+
+/**
+ * The file a Bash call's command sends its output to (its last `>`, `>>` or `&>` in the segment commandOf reads, past
+ * a leading `cd <dir> &&`, a relative path from that dir or `cwd`), or null when its output stays on the call's own:
+ * a background build sent there leaves the notification's output file empty (AC-6). `/dev/null` is null too.
+ */
+export function redirectOf(command, cwd = null) {
+  const list = segments(command);
+  let dir = cwd;
+  let i = 0;
+  for (; i < list.length && wordsOf(list[i])[0] === 'cd'; i++) {
+    const to = wordsOf(list[i])[1];
+    dir = to ? pathFrom(dir, to) : dir;
+  }
+  const tokens = list[i] ?? [];
+  let target = null;
+  tokens.forEach((t, k) => {
+    if (typeof t === 'object' && STDOUT.has(t.op) && typeof tokens[k + 1] === 'string') target = tokens[k + 1];
+  });
+  return target && target !== '/dev/null' ? pathFrom(dir, target) : null;
+}
+
 // Notes a counted build, or a k run (`run: true`), started in the background under its description, which is all its
-// end's notification names.
-export function noteBackground(state, description, command, now = new Date(), run = false) {
+// end's notification names; `output`, the file its command sends its output to (redirectOf), is read at its end in place
+// of the notification's.
+export function noteBackground(state, description, command, now = new Date(), run = false, output = null) {
   delete state.background[description];
-  state.background[description] = { command, at: now.toISOString(), ...(run ? { run: true } : {}) };
+  state.background[description] = { command, at: now.toISOString(), ...(run ? { run: true } : {}), ...(output ? { output } : {}) };
   const keys = Object.keys(state.background);
   for (const k of keys.slice(0, Math.max(0, keys.length - NOTES))) delete state.background[k];
 }
@@ -658,11 +688,19 @@ export const pushLines = (text) => [
   'k waiting and k board --brief show this stop too.',
 ];
 
-// The parts of a `<task-notification>` prompt, or null for any other prompt.
+// A notification's text as the call wrote it: Claude Code writes its &, < and > as entities (`cd x &amp;&amp; …`).
+const ENTITY = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", '#39': "'" };
+const unescaped = (s) => s.replace(/&(amp|lt|gt|quot|apos|#39);/g, (_, e) => ENTITY[e]);
+
+// The parts of a `<task-notification>` prompt, or null for any other prompt. Its tags' text is read back from
+// entities, so a build noted under its command (a call with no description, `cd x && …`) is found by its description.
 export function notificationOf(prompt) {
   const p = String(prompt ?? '');
   if (!p.startsWith('<task-notification>')) return null;
-  const tag = (name) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(p)?.[1].trim() ?? null;
+  const tag = (name) => {
+    const m = new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(p);
+    return m ? unescaped(m[1].trim()) : null;
+  };
   const summary = tag('summary') ?? '';
   const code = /exit code (\d+)/.exec(summary);
   return {
@@ -693,7 +731,7 @@ export function startedInBackground(home, input, config, now = new Date()) {
   const agent = input.agent_id ?? null;
   withState(home, input.session_id, agent, () => {
     const state = readState(home, input.session_id, agent);
-    noteBackground(state, String(ti.description || ti.command), command, now, Boolean(run));
+    noteBackground(state, String(ti.description || ti.command), command, now, Boolean(run), redirectOf(ti.command, input.cwd ?? null));
     writeState(home, state);
   });
 }

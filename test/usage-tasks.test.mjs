@@ -71,7 +71,7 @@ test('k usage weighs the week per task and step, heaviest first, no task last, t
   assert.equal(r.stdout.replace(/\nreviews: .*\n$/, ''), `${summary}\n${tasks}`, 'the summary printed, then the tasks');
   assert.match(summary, /^calls 15 \(main 13, agents 2\)/m);
 
-  const rows = tasks.trim().split('\n').slice(1).map((l) => /^(\s*)(\S.*?)\s+([\d.]+)M\s+([\d.]+)%\s+(\d+) calls$/.exec(l))
+  const rows = tasks.trim().split('\n').slice(1).filter((l) => !/^ {6}\S/.test(l)).map((l) => /^(\s*)(\S.*?)\s+([\d.]+)M\s+([\d.]+)%\s+(\d+) calls$/.exec(l))
     .map((m) => [m[1] + m[2], Number(m[5])]);
   assert.deepEqual(rows, [
     ['weather/offline-forecast', 9],
@@ -120,4 +120,45 @@ test('k usage: a week with no task and no calls prints the no-task row alone', a
   assert.equal(r.status, 0, r.stderr);
   assert.match(readFileSync(join(out, 'tasks.txt'), 'utf8'), /\nno task\s+0\.0M\s+0\.0%\s+0 calls\n$/);
   assert.deepEqual(readFileSync(join(out, 'tasks.tsv'), 'utf8').trim().split('\n').slice(1), ['task\tstep\tkind\tweight\tcalls', 'no task\t\t\t0\t0']);
+});
+
+// AC-5 (gulnya/usage-improve-11-29): under each no-step kind, its three heaviest sessions: id, the first call counted in
+// the kind (local time), calls, weight and the first 60 characters of the session's first prompt; never an agent's.
+test("k usage names each no-step kind's three heaviest sessions, heaviest first, with the first prompt cut (AC-5)", async () => {
+  const w = await makeWorkspace();
+  const task = join(w.weather, 'kirunak', 'tasks', 'offline-forecast');
+  writeFileSync(join(task, 'progress.md'), '2026-10-20 09:00 S-1 started (opus, k run)\n');
+  const ids = [id(1), id(2), id(3), id(4)]; // in the task, no step, no mark: all four `other`
+  mkdirSync(join(w.home, 'sessions'), { recursive: true });
+  for (const s of ids) writeFileSync(join(w.home, 'sessions', `${s}.json`), JSON.stringify({ task: 'weather/offline-forecast', step: null, since: '2026-10-19T00:00:00.000Z' }));
+  const config = tempDir('kirunak-claude-');
+  const proj = join(config, 'projects', `${realpathSync(w.root).replace(/[^a-zA-Z0-9]/g, '-')}-weather`);
+  mkdirSync(join(proj, ids[1], 'subagents'), { recursive: true });
+  const said = (ts, content, meta = false) => JSON.stringify({ type: 'user', timestamp: ts, entrypoint: 'cli', ...(meta ? { isMeta: true } : {}), message: { role: 'user', content } });
+  const calls = (n, day, p) => Array.from({ length: n }, (_, i) => call(`2026-10-${day}T1${i}:00:00.000Z`, `${p}${i}`));
+  const long = 'Read the forecast tiles   and\nfind why the cache misses after midnight in every zone, then fix it';
+  writeFileSync(join(proj, `${ids[0]}.jsonl`), [said('2026-10-20T09:00:00.000Z', '<local-command-caveat>Caveat</local-command-caveat>', true),
+    said('2026-10-20T09:00:01.000Z', '<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>'),
+    said('2026-10-20T09:00:02.000Z', `<system-reminder>ignore me</system-reminder>${long}`), ...calls(3, 20, 'a'),
+    said('2026-10-20T15:00:00.000Z', 'a later prompt')].join('\n') + '\n');
+  writeFileSync(join(proj, `${ids[1]}.jsonl`), [said('2026-10-21T09:00:00.000Z', [{ type: 'text', text: '<command-name>/k-go-on</command-name>\n<command-args>weather</command-args>' }]), ...calls(2, 21, 'b')].join('\n') + '\n');
+  writeFileSync(join(proj, ids[1], 'subagents', 'agent-z.jsonl'), [said('2026-10-21T10:30:00.000Z', 'AGENT BRIEF never shown'), ...calls(2, 21, 'z')].join('\n') + '\n');
+  writeFileSync(join(proj, `${ids[2]}.jsonl`), [said('2026-10-22T09:00:00.000Z', 'tidy the tiles'), ...calls(2, 22, 'c')].join('\n') + '\n');
+  writeFileSync(join(proj, `${ids[3]}.jsonl`), [said('2026-10-23T09:00:00.000Z', 'one call'), ...calls(1, 23, 'd')].join('\n') + '\n');
+  const out = join(w.root, 'review');
+  const r = k(w.home, ['usage', '--from', FROM, '--to', TO, '--out', out], { CLAUDE_CONFIG_DIR: config, TZ: 'UTC' });
+  assert.equal(r.status, 0, r.stderr);
+  const lines = readFileSync(join(out, 'tasks.txt'), 'utf8').split('\n');
+  const at = lines.findIndex((l) => /^ {4}other\s/.test(l));
+  assert.ok(at > 0, lines.join('\n'));
+  const M = (n) => `${((n * OPUS) / 1e6).toFixed(1)}M`;
+  assert.deepEqual(lines.slice(at + 1, at + 4), [
+    `      ${ids[1]}  2026-10-21 10:00  4 calls  ${M(4)}  /k-go-on weather`, // its agent's two calls its own, never its brief
+    `      ${ids[0]}  2026-10-20 10:00  3 calls  ${M(3)}  ${'Read the forecast tiles and find why the cache misses after midnight in every zone, then fix it'.slice(0, 60)}`,
+    `      ${ids[2]}  2026-10-22 10:00  2 calls  ${M(2)}  tidy the tiles`,
+  ], 'three of four, heaviest first');
+  assert.doesNotMatch(lines.join('\n'), new RegExp(`${ids[3]}|AGENT BRIEF|later prompt|ignore me`));
+  assert.ok(!/^ {6}\S/.test(lines[at + 4] || ''), 'the fourth left out');
+  const calls2 = readFileSync(join(out, 'calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((c) => c.kind === 'prompt');
+  assert.equal(calls2.length, 4, 'one prompt row per main session, none for the agent');
 });
