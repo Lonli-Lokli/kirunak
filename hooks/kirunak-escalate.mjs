@@ -151,8 +151,9 @@ function editFailed(input, home) {
 }
 
 // A background build's end: counted when it failed and this session noted it at launch; its output is the
-// tail of the file the notification names. A noted k run's end: the push its output closes with, when it stopped for
-// the owner (R7.2, E-16). → { lines } of a fire, { push }, or null
+// tail of the file its command sent it to (the note's `output`, AC-6), else of the file the notification names. A noted
+// k run's end: the push its output closes with, when it stopped for the owner (R7.2, E-16). → { lines } of a fire,
+// { push }, or null
 function notified(input, home, config, now) {
   const n = notificationOf(input.prompt);
   if (!n?.description) return null;
@@ -166,12 +167,13 @@ function notified(input, home, config, now) {
     return found;
   });
   if (!note) return null;
+  const output = note.output ?? n.outputFile;
   if (note.run) {
-    const push = pushIn(n.outputFile);
+    const push = pushIn(output);
     return push && { push };
   }
   if (n.status !== 'failed') return null;
-  const error = `Exit code ${n.code ?? 1}\n${tail(n.outputFile, OUTPUT_TAIL)}`;
+  const error = `Exit code ${n.code ?? 1}\n${tail(output, OUTPUT_TAIL)}`;
   const lines = countFailure({ input, home, config, command: note.command, error, now });
   return lines && { lines };
 }
