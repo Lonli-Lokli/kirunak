@@ -127,7 +127,8 @@ test('a transcript cut short or unreadable is skipped whole and counted, never a
   assert.equal(skipped.files.size, 3 + fx.refused);
   const rows = lines.map((l) => JSON.parse(l));
   // Since the week's start, the next week's too (k usage keeps [from, to) of them); the repeated message once.
-  assert.deepEqual(rows.map((r) => r.ts).sort(), ['2026-10-18T14:30:00.000Z', '2026-10-20T10:01:00.000Z', '2026-10-25T14:59:00.000Z', '2026-10-25T15:00:00.000Z']);
+  // A session's first prompt is a row of its own (gulnya/usage-improve-11-29 AC-5), left out here.
+  assert.deepEqual(rows.filter((r) => r.kind !== 'prompt').map((r) => r.ts).sort(), ['2026-10-18T14:30:00.000Z', '2026-10-20T10:01:00.000Z', '2026-10-25T14:59:00.000Z', '2026-10-25T15:00:00.000Z']);
   assert.ok(rows.every((r) => r.proj === 'weather'));
   assert.deepEqual(rows.filter((r) => r.sub).map((r) => [r.agentType, r.desc, r.model]), [['scout', 'find the code', 'claude-sonnet-5']]);
 });
@@ -142,7 +143,7 @@ test('k usage --to: the London week from the workspace, every file written, the 
     assert.ok(existsSync(join(out, f)), `${f} written`);
   }
   const calls = readFileSync(join(out, 'calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-  assert.deepEqual(calls.map((c) => c.ts).sort(), ['2026-10-18T14:30:00.000Z', '2026-10-20T10:01:00.000Z', '2026-10-25T14:59:00.000Z']);
+  assert.deepEqual(calls.filter((c) => c.kind !== 'prompt').map((c) => c.ts).sort(), ['2026-10-18T14:30:00.000Z', '2026-10-20T10:01:00.000Z', '2026-10-25T14:59:00.000Z']);
   const summary = readFileSync(join(out, 'summary.txt'), 'utf8');
   // then each task's weight (AC-2), then the reviews' folder the usage-review skill reads (AC-6)
   assert.equal(r.stdout, `${summary}\n${readFileSync(join(out, 'tasks.txt'), 'utf8')}\nreviews: ${join(dirname(w.module), 'usage-reviews')}\n`);
