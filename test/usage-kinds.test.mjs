@@ -122,3 +122,43 @@ test("tasks.txt splits a task's no-step row into its five kinds under it, and ta
   assert.equal(kinds.reduce((s, l) => s + Number(l[4]), 0), 16);
   assert.equal(kinds.reduce((s, l) => s + Number(l[3]), 0), 16 * OPUS);
 });
+
+// gulnya/usage-improve-11-29 AC-5: KatyaFM's week to 2026-11-29 filed S-128's own merges, made by the session that took
+// the step over and finished it, as review and merge, with the building after them. A git merge in no step, while a
+// step of the task runs that the same session ends (its k step finish in the step's end minute), keeps the kind before.
+test("a git merge of a running step that the same session finishes is no review and merge; another session's merge is (AC-5)", async () => {
+  const w = await makeWorkspace();
+  const X = '33333333-0000-0000-0000-000000000003', B = '44444444-0000-0000-0000-000000000004';
+  writeFileSync(join(w.weather, 'kirunak', 'tasks', 'offline-forecast', 'progress.md'), [
+    `2026-11-18 08:00 S-2 started (opus, session ${X})`, // started by X, taken over and finished by S
+    '2026-11-18 10:00 S-2 finished',
+  ].join('\n') + '\n');
+  mkdirSync(join(w.home, 'sessions'), { recursive: true });
+  for (const s of [S, B]) writeFileSync(join(w.home, 'sessions', `${s}.json`), JSON.stringify({ task: T, step: null, since: '2026-11-18T07:00:00.000Z' }));
+  const config = tempDir('kirunak-claude-');
+  const proj = join(config, 'projects', `${realpathSync(w.root).replace(/[^a-zA-Z0-9]/g, '-')}-weather`);
+  mkdirSync(proj, { recursive: true });
+  const d = (hm) => `2026-11-18T${hm}:00.000Z`;
+  writeFileSync(join(proj, `${X}.jsonl`), [user(d('08:00'), 'S-2'), call(d('08:30'))].join('\n') + '\n'); // S-2
+  writeFileSync(join(proj, `${S}.jsonl`), [
+    user(d('07:20'), 'go on'),
+    bash(d('09:00'), 'cd ~/sources/weather && git merge --no-ff -q task/s2-part'), // other: S-2's own merge
+    call(d('09:05')), // other
+    bash(d('10:00'), 'k step finish weather/offline-forecast S-2'), // step follow-up
+    call(d('10:05')), // step follow-up
+    bash(d('11:00'), 'git merge --no-ff task/offline-forecast'), // review and merge: no step runs
+    call(d('11:05')), // review and merge
+  ].join('\n') + '\n');
+  writeFileSync(join(proj, `${B}.jsonl`), [
+    user(d('08:40'), 'merge the fix'),
+    bash(d('09:30'), 'git merge --ff-only fix/thing'), // review and merge: S-2 runs, but B never ends it
+    call(d('09:35')), // review and merge
+  ].join('\n') + '\n');
+  const out = join(w.root, 'review');
+  const r = k(w.home, ['usage', '--from', FROM, '--to', TO, '--out', out], { CLAUDE_CONFIG_DIR: config, TZ: 'UTC' });
+  assert.equal(r.status, 0, r.stderr);
+  const leaf = readFileSync(join(out, 'tasks.tsv'), 'utf8').trim().split('\n').slice(2).map((l) => l.split('\t'));
+  assert.deepEqual(leaf.filter((l) => l[1] === 'no step').map((l) => [l[2], Number(l[4])]), [
+    ['intake', 0], ['review and merge', 4], ['k-done', 0], ['step follow-up', 2], ['other', 2],
+  ]);
+});
