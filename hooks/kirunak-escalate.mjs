@@ -322,12 +322,14 @@ export function override(input, home, now, ancestors = ancestry) {
 }
 
 // The commands of the hook's ancestors, nearest first, read with ps on a /k-go-on alone: `claude` for Claude Code (its
-// binary, or node running its cli), else the command's base name. It stops at the second claude, after 8 steps or at
-// launchd. lib/os.mjs loads node:child_process on this call alone, so no other call pays for it (AC-12).
+// binary, or node running its cli), else the command's base name. It stops at the second claude or at launchd; the 64
+// steps are only a guard against a cycle (8 once, and a k run step's npm test sits 9 below its claude: bug
+// gulnya/k-go-on-nested-deep). lib/os.mjs loads node:child_process on this call alone, so no other call pays for it (AC-12).
+const ANCESTRY_GUARD = 64;
 export function ancestry(pid = process.ppid) {
   const ps = (field, p) => processField(p, field);
   const names = [];
-  for (let i = 0; i < 8 && pid > 1 && !nested(names); i++) {
+  for (let i = 0; i < ANCESTRY_GUARD && pid > 1 && !nested(names); i++) {
     let m;
     try {
       m = /^(\d+)\s+(.+)$/.exec(ps('ppid=,comm=', pid));

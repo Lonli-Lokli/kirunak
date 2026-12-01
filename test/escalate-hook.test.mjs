@@ -1106,11 +1106,34 @@ test('/k-go-on in a claude run that another claude started lifts nothing and is 
   goOn(h.home);
   assert.equal(h.state().block.lifted.by, 'override');
   const names = ancestry();
-  assert.ok(names.length <= 8 && names.every((n) => typeof n === 'string' && n), JSON.stringify(names));
+  assert.ok(names.length <= 64 && names.every((n) => typeof n === 'string' && n), JSON.stringify(names));
   // The real walk, as Claude Code runs the hook: here the test runner, its shells and whatever claude runs them.
   const real = blocked();
   hook(GO, real.home);
   assert.equal(real.state().block.lifted?.by ?? null, nested(names) ? null : 'override', JSON.stringify(names));
+});
+
+test('a claude nested more than 8 processes below another is still found (bug gulnya/k-go-on-nested-deep)', () => {
+  // Two stand-in claudes (node running a path with @anthropic-ai/claude-code/cli in it) with 9 shells between them,
+  // the depth a k run step's npm test reaches: the inner one asks ancestry() from a child, as the hook would.
+  const dir = tempDir();
+  const cli = join(dir, '@anthropic-ai', 'claude-code', 'cli.mjs');
+  const chain = join(dir, 'chain.sh');
+  const hooks = fileURLToPath(new URL('../hooks/kirunak-escalate.mjs', import.meta.url));
+  mkdirSync(join(dir, '@anthropic-ai', 'claude-code'), { recursive: true });
+  const ask = `const { ancestry } = await import(${JSON.stringify(hooks)}); console.log(JSON.stringify(ancestry()));`;
+  writeFileSync(cli, [
+    "import { spawnSync } from 'node:child_process';",
+    'const [, , role] = process.argv;',
+    `const args = role === 'outer' ? ['sh', [${JSON.stringify(chain)}, '9']] : ['node', ['--input-type=module', '-e', ${JSON.stringify(ask)}]];`,
+    "const r = spawnSync(args[0], args[1], { stdio: ['ignore', 'inherit', 'inherit'] });",
+    'process.exit(r.status ?? 1);',
+  ].join('\n'));
+  writeFileSync(chain, `if [ "$1" -gt 0 ]; then sh "$0" $(($1 - 1)); else node ${JSON.stringify(cli)} inner; fi\nexit $?\n`);
+  const r = spawnSync('node', [cli, 'outer'], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  const names = JSON.parse(r.stdout.trim().split('\n').pop());
+  assert.equal(nested(names), true, JSON.stringify(names));
 });
 
 // ---- AC-21: what an escalation cost ----

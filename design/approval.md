@@ -648,7 +648,7 @@ the code has no third (the rule at the top of the hook file, which a reviewer ca
 `disable-model-invocation: true`, so Claude Code lists it for the owner and does not let the model call it. Typed at the
 terminal or in Remote Control from the phone, it fires UserPromptExpansion; the hook counts that, and only that, as the
 override, ignores one inside a subagent or in a `claude` run that another claude started (on `/k-go-on` alone it walks
-its ancestors with `ps` on macOS and Linux, at most 8 steps, and logs `/k-go-on refused: nested run`; on Windows no
+its ancestors with `ps` on macOS and Linux, up to launchd (64 steps at most, a guard against a cycle), and logs `/k-go-on refused: nested run`; on Windows no
 process is asked about, asilak/kirunak-cross-platform AC-3, so there a subagent's is ignored and a nested run's is
 not told from the owner's), lifts the block and clears the
 counted failures. The skill's text then tells
