@@ -163,7 +163,7 @@ test('historyOf: the rung of the last climb, a design attempt counted once, stop
   ]);
   const h = steps.historyOf(climbed, 'S-1');
   assert.deepEqual(h, {
-    last: 'failed', failures: 0, stopped: true, rung: 'fable', total: 3, building: true,
+    last: 'failed', failures: 0, stopped: true, rung: 'fable', total: 3, building: true, refused: null,
     climbs: [{ to: 'opus', after: 2, from: 'sonnet' }, { to: 'fable', after: 1, from: 'opus' }],
   });
   // The build run's failure ends the attempt: one failure, the design run's start not another.
