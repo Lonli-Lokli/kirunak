@@ -320,6 +320,8 @@ task is started by hand, one task per session:
    that fails withdraws the sign-off (`sign-off withdrawn: S-n failed`), the release is open for a fix, and the next
    `k accept` runs every final step again. `k accept --dry-run`, `k waiting` and `/k-accept` say when an accept will
    queue final steps; a task with no final steps is accepted at once.
+   A release's review before the sign-off rates a row a final step covers `needs owner`, naming that step, never
+   `not met` for the run that waits on the sign-off: its brief lists those rows (gulnya/release-review-final-rows).
 
 ### Closing a task
 

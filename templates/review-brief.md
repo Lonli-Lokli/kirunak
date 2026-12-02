@@ -15,7 +15,7 @@ Your inputs are in `{{inDir}}/` and nowhere else:
 - `{{inDir}}/evidence/`: what the steps produced (test reports, measurements, screenshots, logs).{{extra}}
 
 The repo itself is readable: read the code at head to check the change against it.{{readable}}
-{{unnamed}}{{follows}}
+{{unnamed}}{{follows}}{{finals}}
 ## The task's lines, quoted from the frozen file
 
 {{lines}}

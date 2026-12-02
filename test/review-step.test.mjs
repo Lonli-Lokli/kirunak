@@ -430,3 +430,39 @@ test('a review follows only a review that counts and whose head is still behind:
   ran(reviewText(w, gone));
   await whole('a review whose head is not behind the head now');
 });
+
+// A release's review before the sign-off (gulnya/release-review-final-rows): a row a final step covers is proven only
+// by that step's run, which waits for the owner's sign-off, and k accept, the sign-off, never takes `not met`. The
+// brief names those rows and their final steps, so the review rates them `needs owner` (AC-1); a plan with no final
+// step, and a final step finished since the sign-off, add nothing (E-1, E-2).
+const RELEASE = `${PLAN.replace('blocked-by: []\n', 'blocked-by: []\nrelease: yes\n')}
+### S-3 The store video [agent]
+needs: S-2
+covers: AC-2, AC-3
+final: yes
+inputs: task
+outputs: steps/S-3/report.md
+
+### S-4 The release [owner]
+needs: S-3
+covers: AC-3
+final: yes
+what: The owner submits.
+`;
+
+test('a release review\'s brief names the rows only final steps prove, to rate needs owner until they have run (AC-1, E-1, E-2)', async () => {
+  const w = await implemented(RELEASE);
+  const { text } = await steps.brief({ ws: w.ws, id: w.id, step: 'S-2', session: 'rev-1' });
+  assert.match(text, /## Rows the release's final steps prove/);
+  assert.match(text, /- AC-2: S-3\n- AC-3: S-3, S-4\n/);
+  assert.match(text, /rate it `needs owner`/);
+  assert.match(text, /never `not met` because the step has not run/);
+  assert.doesNotMatch(text, /- AC-1:|- E-1:/);
+  const plain = await implemented();
+  const { text: first } = await steps.brief({ ws: plain.ws, id: plain.id, step: 'S-2', session: 'rev-1' });
+  assert.doesNotMatch(first, /final steps prove/, 'a plan with no final step (E-1)');
+  writeFileSync(join(w.p.dir, 'progress.md'), `${readFileSync(join(w.p.dir, 'progress.md'), 'utf8')}2026-12-02 18:00 signed off by the owner: final steps S-3, S-4 queued (session own-1)\n2026-12-02 18:10 S-3 finished\n`);
+  const { text: after } = await steps.brief({ ws: w.ws, id: w.id, step: 'S-2', session: 'rev-1' });
+  assert.match(after, /- AC-3: S-4\n/, 'S-3 finished since the sign-off proves its rows by its run (E-2)');
+  assert.doesNotMatch(after, /- AC-2:/);
+});

@@ -92,6 +92,13 @@ Design (R13, R14, R15, D12). Each choice is marked **evidence** (with its source
   `.gitignore` does not name it, so it is committed with the step's folder. `k review check` holds the review's
   `base` to it and takes a carried row only from its `last` (§2), and `k accept` reads each other repo's head from it,
   and the own part's (`approval.md` §4).
+- **A release's rows its final steps prove** (gulnya/release-review-final-rows AC-1). A final step runs only after the
+  owner's sign-off, and the sign-off is `k accept`, which never takes `not met`; so a row a final step covers cannot be
+  `met` before it and must not be `not met` for that alone. The brief adds a section, "Rows the release's final steps
+  prove", listing each AC and E a final step covers that has not finished since the latest sign-off, with those
+  steps: the review rates it `needs owner`, naming the step and what its run must show, unless the work already done
+  for it is wrong. A plan with no final step, or with each finished since the sign-off, adds none (E-1, E-2). The
+  rule lives in the brief because a reviewer never reads `plan.md`: a step's `what:` line never reaches it.
 - **A review that follows a review** (gulnya/review-reruns-whole-task AC-1, D-1). The last review is the latest
   review file before the one this step writes, by number (`review.md` is 1, `review-2.md` is 2), that counts (§2):
   it passes the grammar and its review step finished with the file as it stands, so a review that failed its grammar
