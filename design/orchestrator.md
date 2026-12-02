@@ -101,7 +101,10 @@ outputs: review.md
   check` refuses one that is not a positive number or is larger than the step's max. Judgement: a guard that serves
   short jobs first needs an honest length, and a guess is worse than none.
 - **Heavy steps last, short, and store sets only in a release** (gulnya/fast-heavy-queue AC-1, AC-2, AC-5, AC-6, E-1).
-  The fields: a step's `long: <why it cannot split>`, `resumable: yes` (its job can run in pieces), `sooner: <why>`
+  The fields: a step's `long: <why it cannot split>`, `resumable: yes` (its job can run in pieces), `full-rerun:
+  <why>` (a `[heavy]` step's, beside them: its job asks the resource guard for a full run past a rule that would refuse
+  one after a failed run; k run hands the why on as `job.fullRerun`, plugins.md; on a step of another kind it is a plan
+  problem, gulnya/k-run-no-full-rerun AC-1), `sooner: <why>`
   (a store set needed before the release) and `final: yes` (a release's last steps), and the front matter's
   `release: yes`, which marks a release's plan. Each flag is `yes` or left out, and `long:` and `sooner:` say why; any
   other value is a plan problem. The workspace's settings (`plugins.md` §3 `plan`): `plan.shortMinutes`, the short
