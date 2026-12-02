@@ -459,7 +459,10 @@ way back (take `[escalate]` off the step's header in `plan.md`, then `k run`; /k
 it), and a `k run` that a session started in the background ends with a line that session sends as
 a push. A `[heavy]` step is not rerun when a rerun cannot pass: when its job failed (other than a timeout, exit 124)
 and the checkout its command `cd`s into has the same commit and status, or when its job passed without writing its
-outputs, it stops for you at once; `k plan check` warns about an output the command never names.
+outputs, it stops for you at once; `k plan check` warns about an output the command never names. A job your resource
+guard refuses before it queues (a guard may refuse to rerun a long failed job in full) ran nothing, so it counts no
+failure and withdraws no sign-off: the step stays pending, its `failure-N.md` holds the guard's log, and the next
+`k run` tries it again. A `[heavy]` step's `full-rerun: <why>` line hands the guard that why, asking for a full run.
 
 **The hook.** In an interactive session the escalation hook counts a build or test command (also through
 `heavy-lock.mjs`) that fails again on the same test or error after the session edited something in between; a test

@@ -776,8 +776,9 @@ test('needs.json heavy: the guard runs the job while running/ holds no pid of th
   assert.equal(jobs.length, 1);
   assert.deepEqual(jobs[0].running, [], 'no process of the step while the job runs');
   const { say, ...job } = jobs[0].job;
-  // The guard's label carries the step, so the lock's status shows it as itself (gulnya/one-machine-lock AC-2).
-  assert.deepEqual(job, { session: 'kirunak:weather/offline-forecast', what: 'S-1: weather unit tests', maxMinutes: 10, expectMinutes: null, command: ['npm', 'test'], cwd: w.p.root });
+  // The guard's label carries the step, so the lock's status shows it as itself (gulnya/one-machine-lock AC-2), and the
+  // job names the step's id (gulnya/k-run-no-full-rerun AC-1).
+  assert.deepEqual(job, { session: 'kirunak:weather/offline-forecast', step: 'S-1', what: 'S-1: weather unit tests', maxMinutes: 10, expectMinutes: null, command: ['npm', 'test'], cwd: w.p.root });
   assert.equal(typeof say, 'function', 'the guard may say through k run');
   assert.equal(calls[1].resume, calls[0].sessionId);
   assert.equal(calls[1].prompt, 'the job ended; read kirunak/tasks/offline-forecast/steps/S-1/heavy-1.json and continue');
