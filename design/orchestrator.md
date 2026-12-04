@@ -302,8 +302,8 @@ pending  →  ready  →  running  →  done
     line takes back the failure before it, which does not count toward the step's two, and the next pass runs the
     heavy step again. A failure on an unchanged checkout after two fix steps since the step's count last started
     afresh stops it: `failed after two fix steps (S-n-F1, S-n-F2): <the why below>`. The why is `failed on an
-    unchanged checkout (<dir> at <short head>): a rerun would fail the same way`. A new commit or a changed
-    status runs it again; a timeout (exit 124) is always retried; a command with no checkout, and a failure with no job
+    unchanged checkout (<dir> at <short head>): a rerun would fail the same way`. A new commit, a changed
+    status, or a command changed in plan.md since the failed job (its record's command) runs it again; a timeout (exit 124) is always retried; a command with no checkout, and a failure with no job
     (a device not claimed), keep the retry. A job that exits 0 without every output stops in the same pass, with no
     rerun: `its job passed but wrote no <outputs>: a rerun cannot write them; the plan's command or outputs: is
     wrong`, and `k plan check` warns about each `[heavy]` step output its command never names. Judgement: the same
