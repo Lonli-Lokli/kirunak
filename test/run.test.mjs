@@ -428,6 +428,19 @@ test('a [heavy] step whose checkout moved after its job failed runs again: a new
   assert.equal(r.stopped, 'S-1 failed 2 times; the owner decides: read steps/S-1/failure-2.md');
 });
 
+test('a [heavy] step whose command changed in plan.md after its job failed runs again on the same checkout: a second job with the new command, no fix step (gulnya/heavy-retry-changed-command)', async () => {
+  const c = checkoutFixture();
+  const w = await approvedWorkspace(heavyIn(`cd "${c.dir}" && npm test`));
+  const plan = join(w.p.dir, 'plan.md');
+  const jobs = [];
+  heavyGuard(w, jobs, (n) => (n === 1 && writeFileSync(plan, readFileSync(plan, 'utf8').replace('&& npm test', '&& npm test --continue')), { exitCode: 1, log: 'red' }));
+  const calls = fakeRunner(w);
+  const r = await run({ ws: w.ws, id: w.id, watch: true, intervalMs: 20 });
+  assert.deepEqual([calls.map((x) => x.env.KIRUNAK_STEP), jobs.length], [[], 2]);
+  assert.match(jobs[1].command.at(-1), /npm test --continue$/);
+  assert.equal(r.stopped, 'S-1 failed 2 times; the owner decides: read steps/S-1/failure-2.md');
+});
+
 test('a [heavy] step whose checkout changed only in a file\'s contents runs again: a further uncommitted edit to a modified file, or to an untracked one, gives a second job (gulnya/heavy-retry-unchanged AC-2, A-1)', async () => {
   for (const file of ['a.txt', 'new.txt']) {
     const c = checkoutFixture();
