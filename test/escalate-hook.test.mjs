@@ -1,7 +1,8 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmdirSync, statSync, utimesSync, writeFileSync,
+  appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmdirSync, statSync, utimesSync,
+  writeFileSync,
 } from 'node:fs';
 import { devNull, homedir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  commandOf, costOf, count, EFFORTS as HOOK_EFFORTS, familyOf as hookFamily, message, modelOf, notificationOf, prune, readState, runEnd,
+  commandOf, costOf, count, EFFORTS as HOOK_EFFORTS, familyOf as hookFamily, message, modelOf, newJobs, notificationOf, prune, readState, runEnd,
   redirectOf, rungFor, signatureOf, statePath, unfitFor, withState,
 } from '../hooks/escalate-state.mjs';
 import { ancestry, nested, override } from '../hooks/kirunak-escalate.mjs';
@@ -694,10 +695,11 @@ const wrappedJob = (h, { wrap, session = 's1', what = 'words engine tests' }) =>
 test('a wrapped heavy-lock job failing three times with an edit between each fires "failed again after 2 fixes", counted from the job log (AC-5)',
   { skip: !existsSync(HEAVY_LOCK) && `no heavy-lock.mjs at ${HEAVY_LOCK}` }, () => {
     for (const wrap of ['script', 'sh -c', 'a command before it']) {
-      assert.equal(commandOf(wrappedJob(makeHome(), { wrap }).tool_input.command), null, `${wrap}: the parser reads no build in it`);
       const h = makeHome();
       hook(start('claude-opus-5-5'), h.home);
-      assert.equal(hook(wrappedJob(h, { wrap }), h.home).stdout, '', wrap);
+      const first = wrappedJob(h, { wrap });
+      assert.equal(commandOf(first.tool_input.command), null, `${wrap}: the parser reads no build in it`);
+      assert.equal(hook(first, h.home).stdout, '', wrap);
       assert.deepEqual(Object.values(h.state().failures).map((f) => [f.kind, f.label]), [['heavy-job', 'words engine tests']], wrap);
       freeze(edit(), h.home);
       assert.equal(hook(wrappedJob(h, { wrap }), h.home).stdout, '', wrap);
@@ -742,6 +744,65 @@ test('a wrapped job failing again with no edit between climbs nothing; a Quad Da
     assert.equal(theirs.map((r) => r.stdout).join(''), '');
     assert.deepEqual([Object.keys(other.state().failures), other.log()], [[], []]);
   });
+
+// A job log row as heavy-lock writes it (gulnya tools/heavy-lock.mjs), one line.
+const jobRow = (ts, extra = {}) => `${JSON.stringify({
+  ts, session: 's1', what: 'words engine tests', kind: 'gradle-tests', repo: 'words', minutes: 1, exit: 1, task: null, step: null, ...extra,
+})}\n`;
+
+test('a passed job\'s row in the log leaves a bare Gradle failure that never ran through heavy-lock counted from its command (AC-5, R-1)', () => {
+  const h = makeHome();
+  hook(start('claude-opus-5-5'), h.home);
+  mkdirSync(join(h.top, 'heavy'), { recursive: true });
+  appendFileSync(join(h.top, 'heavy', 'heavy-jobs.jsonl'), jobRow(new Date().toISOString(), { exit: 0 }));
+  const gradle = () => hook(failure({}, './gradlew :engine:jvmTest', GRADLE_FAIL), h.home);
+  assert.equal(gradle().stdout, '');
+  assert.deepEqual(Object.values(h.state().failures).map((f) => f.label), ['ScoreTest > adds a word\'s letters()']);
+  freeze(edit(), h.home);
+  assert.equal(gradle().stdout, '');
+  freeze(edit(), h.home);
+  assert.match(textOf(gradle()) ?? '', /^kirunak: ScoreTest > adds a word's letters\(\) failed again after 2 fixes\./);
+});
+
+test('the job log is the workspace\'s hook.jobLog when HEAVY_LOCK_HOME is unset; with neither, no log is read and nothing is kept of one (AC-5, R-2)', () => {
+  const logs = tempDir('kirunak-joblog-');
+  const jobLog = join(logs, 'heavy-jobs.jsonl');
+  const none = { HEAVY_LOCK_HOME: '' };
+  const wrapped = () => failure({}, 'cd /tmp/words && bash x.sh', 'Exit code 1\n');
+  const h = makeHome({ jobLog });
+  hook(start('claude-opus-5-5'), h.home, none);
+  const outs = [];
+  for (let i = 0; i < 3; i++) {
+    if (i) freeze(edit(), h.home, none);
+    appendFileSync(jobLog, jobRow(new Date(Date.UTC(2026, 11, 13, 20, i)).toISOString()));
+    outs.push(hook(wrapped(), h.home, none));
+  }
+  assert.deepEqual(outs.slice(0, 2).map((r) => r.stdout), ['', '']);
+  assert.match(textOf(outs[2]) ?? '', /^kirunak: words engine tests failed again after 2 fixes\./);
+  // No HEAVY_LOCK_HOME and no hook.jobLog: the same three calls count nothing, and the state keeps no offset.
+  const bare = makeHome();
+  hook(start('claude-opus-5-5'), bare.home, none);
+  const quiet = [];
+  for (let i = 0; i < 3; i++) {
+    if (i) freeze(edit(), bare.home, none);
+    quiet.push(hook(wrapped(), bare.home, none));
+  }
+  assert.equal(quiet.map((r) => r.stdout).join(''), '');
+  assert.deepEqual([Object.keys(bare.state().failures), bare.state().jobs ?? null, bare.log()], [[], null, []]);
+});
+
+test('a job log replaced or cut never gives a row at or before the newest one counted (AC-5, R-5)', () => {
+  const path = join(tempDir('kirunak-joblog-'), 'heavy-jobs.jsonl');
+  const [one, two, three] = ['2026-12-13T20:00:00.000Z', '2026-12-13T20:01:00.000Z', '2026-12-13T20:02:00.000Z'];
+  writeFileSync(path, jobRow(one) + jobRow(two));
+  const state = {};
+  assert.deepEqual(newJobs(state, path, 's1').map((r) => r.ts), [one, two]);
+  writeFileSync(path, jobRow(one));
+  assert.deepEqual(newJobs(state, path, 's1').map((r) => r.ts), []);
+  appendFileSync(path, jobRow(three));
+  assert.deepEqual(newJobs(state, path, 's1').map((r) => r.ts), [three]);
+  assert.deepEqual(newJobs({}, null, 's1'), []);
+});
 
 // ---- k run's push (S-2 design R7.2, E-16; S-7) ----
 

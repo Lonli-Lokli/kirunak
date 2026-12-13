@@ -1,5 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
@@ -23,7 +24,7 @@ test('a workspace that names no ladder gets the default: Sonnet, Opus building a
     { model: 'fable', effort: 'high', mode: 'design', attempts: 1 },
   ]);
   assert.equal(ws.ladder, DEFAULT_LADDER);
-  assert.deepEqual(ws.hook, { enabled: true, block: true, repeats: 2, commands: [] });
+  assert.deepEqual(ws.hook, { enabled: true, block: true, repeats: 2, commands: [], jobLog: null });
   assert.equal(describeLadder(ws.ladder), 'sonnet → opus (high, build) → fable (high, design)');
   assert.deepEqual(checkLadder(DEFAULT_LADDER), []);
 });
@@ -183,4 +184,11 @@ test('E-18: Haiku at the bottom makes sonnet-step and opus-step, and a failed Ha
   assert.match(readFileSync(join(agentsDir, 'sonnet-step.md'), 'utf8'), /^name: sonnet-step\nd.*One rung up from haiku.*\nmodel: sonnet\neffort: high\n/m);
   assert.match(readFileSync(join(agentsDir, 'opus-step.md'), 'utf8'), /^model: opus\neffort: high\n[\s\S]*Design and review only/m);
   assert.deepEqual(escalateConfig({ ladder: HAIKU }).ladder.map((r) => r.agents), [[], ['sonnet-step'], ['opus-step']]);
+});
+
+test('the hook\'s config carries the workspace\'s hook.jobLog resolved, ~/ to the home, null with none (gulnya/usage-improve-12-13 AC-5)', () => {
+  assert.equal(escalateConfig({ hook: { jobLog: '~/x/heavy-jobs.jsonl' } }).hook.jobLog, join(homedir(), 'x', 'heavy-jobs.jsonl'));
+  assert.equal(escalateConfig({ hook: { jobLog: 'logs/jobs.jsonl' }, modulePath: '/w/kirunak/workspace.mjs' }).hook.jobLog, '/w/kirunak/logs/jobs.jsonl');
+  assert.equal(escalateConfig({}).hook.jobLog, null);
+  assert.equal(escalateConfig(null).hook.jobLog, null);
 });
