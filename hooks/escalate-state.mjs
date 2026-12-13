@@ -234,7 +234,9 @@ export function readState(home, session, agent = null) {
     edited: known.edited ?? null,
     failures: obj(known.failures),
     background: obj(known.background),
-    ...(agent ? {} : { agents: obj(known.agents), block: known.block ?? null, turn: known.turn ?? null, tasks: known.tasks ?? null }),
+    ...(agent ? {} : {
+      agents: obj(known.agents), block: known.block ?? null, turn: known.turn ?? null, tasks: known.tasks ?? null, jobs: known.jobs ?? null,
+    }),
   };
 }
 
@@ -623,6 +625,62 @@ export function blockLines({ label, task, rung, subagent = false }) {
   }
   return [head, named(task), cut(next, WIDTH)];
 }
+
+// ---- heavy-lock's job log (gulnya/usage-improve-12-13 AC-5) ----
+
+// heavy-lock.mjs writes one row a job that ended to heavy-jobs.jsonl in its home, HEAVY_LOCK_HOME, else ~/.portfolio
+// (gulnya tools/heavy-lock.mjs `paths`): { ts, session, what, kind, repo, minutes, exit, task, step, ... }, `session`
+// being the --session a Claude session passes, its own id. A job run in pieces has a row per piece (`piece`) beside
+// the whole job's; only the whole job's counts.
+export const jobsPath = (env = process.env) => join(env.HEAVY_LOCK_HOME || join(homedir(), '.portfolio'), 'heavy-jobs.jsonl');
+const JOBS_TAIL = 512 * 1024;
+
+/**
+ * The job log's rows of `session` written since the session's last read, oldest first; `state.jobs.offset` (the main
+ * session's file only, so a row is read once whichever of the session or its subagents reads it) moves past them.
+ * With no offset yet, or one past the log's end (a new log), the read starts at the log's last 512 KB, from its first
+ * whole line. Only whole lines are read; a line that is not JSON is skipped. A log that cannot be read gives none.
+ */
+export function newJobs(state, path, session) {
+  let fd;
+  try {
+    fd = openSync(path, 'r');
+  } catch {
+    return [];
+  }
+  try {
+    const size = fstatSync(fd).size;
+    const kept = state.jobs?.offset;
+    const resumed = Number.isInteger(kept) && kept >= 0 && kept <= size;
+    const from = resumed ? kept : Math.max(0, size - JOBS_TAIL);
+    const buf = Buffer.alloc(size - from);
+    readSync(fd, buf, 0, buf.length, from);
+    const end = buf.lastIndexOf(0x0a) + 1;
+    const start = resumed || from === 0 ? 0 : buf.indexOf(0x0a) + 1;
+    state.jobs = { offset: from + end };
+    if (end <= start) return [];
+    return buf.subarray(start, end).toString('utf8').split('\n').flatMap((line) => {
+      try {
+        const row = JSON.parse(line);
+        return row && typeof row === 'object' && row.session === session && row.piece == null ? [row] : [];
+      } catch {
+        return [];
+      }
+    });
+  } catch {
+    return [];
+  } finally {
+    closeSync(fd);
+  }
+}
+
+// A row of a job that failed: an exit code other than 0, a timeout's 124 included.
+export const failedJob = (row) => Number.isInteger(row?.exit) && row.exit !== 0;
+
+// A failed job's signature: its kind, repo and what, so the same job failing again after an edit is a fix that failed,
+// whatever it printed and whatever launched it; its label is its what.
+export const jobSignature = (row) => sign('heavy-job', [`kind ${row.kind ?? ''}`, `repo ${row.repo ?? ''}`, `what ${row.what ?? ''}`],
+  String(row.what || `${row.kind ?? 'heavy'} job`));
 
 // ---- A background build (R4.5) and the freeze hook's notes ----
 
