@@ -844,14 +844,32 @@ test('a start whose fault is fixed while it waits for its next try goes on by it
   assert.match(r.stopped, /^S-3 waits for the owner/);
 });
 
-test('a run past its budget minutes is killed, rather than hanging; killed again after its one resume, it stops for the owner', async () => {
+test('a run past its budget minutes is killed, rather than hanging; killed again after its one resume, it stops for the owner', async (t) => {
   const w = await approvedWorkspace(PLAN.replace('outputs: steps/S-1/report.md, evidence/S-1-cache-sizes.tsv\n', 'outputs: steps/S-1/report.md, evidence/S-1-cache-sizes.tsv\nbudget: 0.005 minutes\n'));
-  fakeRunner(w, () => 'nothing');
+  const calls = fakeRunner(w, () => 'nothing');
   const original = w.ws.seams.runner.start;
-  w.ws.seams.runner.start = (step) => original({ ...step, sleep: '30' });
+  // The stand-in would sleep 10 minutes: k run returns at the budget whether or not the kill worked (timed waits at
+  // most 15 s for the end), so the proof is that both runs' processes are gone, not a wall clock, which a loaded
+  // machine stretches (28.9 s beside a simulator job, gulnya/usage-improve-12-13 S-4, 2026-12-13).
+  const pids = [];
+  w.ws.seams.runner.start = (step) => {
+    const h = original({ ...step, sleep: '600' });
+    pids.push(h.pid);
+    return h;
+  };
   const t0 = Date.now();
-  await run({ ws: w.ws, id: w.id });
-  assert.ok(Date.now() - t0 < 10000);
+  try {
+    await run({ ws: w.ws, id: w.id });
+    t.diagnostic(`k run returned after ${Date.now() - t0} ms`);
+    for (let i = 0; i < 50 && pids.some(alive); i++) await new Promise((res) => setTimeout(res, 100));
+    assert.deepEqual([calls.length, pids.filter(alive)], [2, []], 'both runs were killed');
+  } finally {
+    for (const pid of pids) {
+      try {
+        process.kill(-pid, 'SIGKILL');
+      } catch {}
+    }
+  }
   assert.match(progress(w), /S-1 failed: unfinished: no end within the budget's 0\.005 minutes\n.*S-1 resumed .*\n.*S-1 failed: unfinished: no end within the budget's 0\.0075 minutes\n.*S-1 escalated: stopped for the owner, stopped unfinished after its resume with half more budget\n$/);
 });
 
