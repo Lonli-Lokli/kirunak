@@ -301,7 +301,11 @@ pending  →  ready  →  running  →  done
     is still the failed job's (`<the why below>, and the fix step S-n-F<k> changed nothing`); else its bare `finished`
     line takes back the failure before it, which does not count toward the step's two, and the next pass runs the
     heavy step again. A failure on an unchanged checkout after two fix steps since the step's count last started
-    afresh stops it: `failed after two fix steps (S-n-F1, S-n-F2): <the why below>`. The why is `failed on an
+    afresh stops it: `failed after two fix steps (S-n-F1, S-n-F2): <the why below>`. A job failing again after a fix
+    step changed the checkout is counted as the escalation hook counts a fix that failed (gulnya/usage-improve-12-13
+    AC-5): a `hook fired` line in `escalate.log` with `by: 'k run'`, signed from the guard's row in heavy-lock's job log
+    naming the task and step (its kind, repo and what), and the next fix step runs one rung above the builder's (as
+    far as the top); the failure after it is a `repeat after fire` line before the stop. The why is `failed on an
     unchanged checkout (<dir> at <short head>): a rerun would fail the same way`. A new commit, a changed
     status, or a command changed in plan.md since the failed job (its record's command) runs it again; a timeout (exit 124) is always retried; a command with no checkout, and a failure with no job
     (a device not claimed), keep the retry. A job that exits 0 without every output stops in the same pass, with no
