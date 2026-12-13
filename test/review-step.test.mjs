@@ -7,7 +7,11 @@ import { run } from '../lib/run.mjs';
 import * as steps from '../lib/steps.mjs';
 import { costMarkdown } from '../lib/cost-md.mjs';
 import { shFolder } from '../lib/os.mjs';
-import { approvedWorkspace, events, k, reviewsRan, sh, sleeper } from './helpers.mjs';
+import { approvedWorkspace, events, k, reviewsRan, sh, sleeper, tempDir } from './helpers.mjs';
+
+// Claude Code's settings folder of this file: empty, so no scout agent of this machine's runs before its agent steps
+// (gulnya/usage-improve-12-13 AC-6) and each run here is the step's own.
+process.env.CLAUDE_CONFIG_DIR = tempDir('kirunak-review-step-config-');
 
 const PLAN = `---
 task: weather/offline-forecast
