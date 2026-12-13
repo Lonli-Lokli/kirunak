@@ -423,6 +423,17 @@ A step with `device:` gets every tool without it. A resumed step keeps the tools
 review compares Sonnet's steps with Opus's: their failures, climbs and review findings. If one kind of step does
 worse on Sonnet, move it back to Opus. `design/orchestrator.md` §1 to §3.
 
+Before a step that builds, `k run` runs the scout once. That covers an agent step on a rung that builds, the build
+run after a design, and a `[heavy]` step's fix step. The scout is a small headless session, at most 15 calls and 3
+minutes. It takes the model, effort and tools of Claude Code's own `agents/scout.md` and is asked which files and
+lines the step's `what:` will touch. A fix step's scout also gets the job's command and the end of its log. The
+answer goes into `steps/S-n/pointers.md` and into the brief as a `## Pointers` section. When nothing comes back, the
+section says `none found` and why: no agent file (no scout runs then), an empty answer, a failure or a timeout. The
+scout never fails the step. A retry, a resume or a later run of the same step reads `pointers.md` again and starts no
+second scout. A review, a design run and a step on a rung that only designs run none. The scout's run is recorded as
+`steps/S-n/scout-<k>.json`, so `k cost` and `k usage` count its session under the step. The workspace's `scout`
+(`agent`, `calls`, `minutes`) can change the agent file and the budget.
+
 ### Escalation: a step that keeps failing goes one model up
 
 kirunak counts failures and hands a step up a **ladder** of models; a session's own opinion of its depth is not the
