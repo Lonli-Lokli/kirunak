@@ -692,7 +692,7 @@ test('config.json: the ladder with each rung\'s agents, the hook switches, the r
       { model: 'opus', id: null, effort: 'high', mode: 'build', agents: ['opus-step'] },
       { model: 'fable', id: 'claude-fable-5-1', effort: 'high', mode: 'design', agents: ['fable-step', 'domain-deep'] },
     ],
-    hook: { enabled: true, block: true, repeats: 3, commands: ['^bun test'] },
+    hook: { enabled: true, block: true, repeats: 3, commands: ['^bun test'], jobLog: null },
     repos: { hub: '/ws/hub' },
     compact: { enabled: true, handoverSize: 150000, window: 183000, midStepLimit: 167000, roots: [resolve('/ws/hub')] },
     usage: { stale: { minutes: 60, context: 150000 }, limitsLog: null },

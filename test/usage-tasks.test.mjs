@@ -71,7 +71,8 @@ test('k usage weighs the week per task and step, heaviest first, no task last, t
   assert.equal(r.stdout.replace(/\nreviews: .*\n$/, ''), `${summary}\n${tasks}`, 'the summary printed, then the tasks');
   assert.match(summary, /^calls 15 \(main 13, agents 2\)/m);
 
-  const rows = tasks.trim().split('\n').slice(1).filter((l) => !/^ {6}\S/.test(l)).map((l) => /^(\s*)(\S.*?)\s+([\d.]+)M\s+([\d.]+)%\s+(\d+) calls$/.exec(l))
+  // A session's line (under a no-step kind, or under no task: AC-4 of gulnya/usage-improve-12-13) is no row.
+  const rows = tasks.trim().split('\n').slice(1).filter((l) => !/^\s+\S+  \d{4}-\d{2}-\d{2} \d{2}:\d{2}  /.test(l)).map((l) => /^(\s*)(\S.*?)\s+([\d.]+)M\s+([\d.]+)%\s+(\d+) calls$/.exec(l))
     .map((m) => [m[1] + m[2], Number(m[5])]);
   assert.deepEqual(rows, [
     ['weather/offline-forecast', 9],
@@ -161,4 +162,37 @@ test("k usage names each no-step kind's three heaviest sessions, heaviest first,
   assert.ok(!/^ {6}\S/.test(lines[at + 4] || ''), 'the fourth left out');
   const calls2 = readFileSync(join(out, 'calls.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l)).filter((c) => c.kind === 'prompt');
   assert.equal(calls2.length, 4, 'one prompt row per main session, none for the agent');
+});
+
+// AC-4 (gulnya/usage-improve-12-13): under the `no task` row, its three heaviest sessions in the no-step kinds' line
+// form (id, first call, calls, weight, the first prompt's 60 characters); an agent's brief is never a prompt.
+test("k usage names no task's three heaviest sessions, heaviest first, with the first prompt cut (AC-4)", async () => {
+  const w = await makeWorkspace();
+  const ids = [id(1), id(2), id(3), id(4)]; // no session file, no step line: all four in no task
+  const config = tempDir('kirunak-claude-');
+  const proj = join(config, 'projects', `${realpathSync(w.root).replace(/[^a-zA-Z0-9]/g, '-')}-weather`);
+  mkdirSync(join(proj, ids[1], 'subagents'), { recursive: true });
+  const said = (ts, content) => JSON.stringify({ type: 'user', timestamp: ts, entrypoint: 'cli', message: { role: 'user', content } });
+  const calls = (n, day, p) => Array.from({ length: n }, (_, i) => call(`2026-10-${day}T1${i}:00:00.000Z`, `${p}${i}`));
+  const long = 'Read the forecast tiles   and\nfind why the cache misses after midnight in every zone, then fix it';
+  writeFileSync(join(proj, `${ids[0]}.jsonl`), [said('2026-10-20T09:00:02.000Z', long), ...calls(3, 20, 'a'), said('2026-10-20T15:00:00.000Z', 'a later prompt')].join('\n') + '\n');
+  writeFileSync(join(proj, `${ids[1]}.jsonl`), [said('2026-10-21T09:00:00.000Z', 'look at the week'), ...calls(2, 21, 'b')].join('\n') + '\n');
+  writeFileSync(join(proj, ids[1], 'subagents', 'agent-z.jsonl'), [said('2026-10-21T10:30:00.000Z', 'AGENT BRIEF never shown'), ...calls(2, 21, 'z')].join('\n') + '\n');
+  writeFileSync(join(proj, `${ids[2]}.jsonl`), [said('2026-10-22T09:00:00.000Z', 'tidy the tiles'), ...calls(2, 22, 'c')].join('\n') + '\n');
+  writeFileSync(join(proj, `${ids[3]}.jsonl`), [said('2026-10-23T09:00:00.000Z', 'one call'), ...calls(1, 23, 'd')].join('\n') + '\n');
+  const out = join(w.root, 'review');
+  const r = k(w.home, ['usage', '--from', FROM, '--to', TO, '--out', out], { CLAUDE_CONFIG_DIR: config, TZ: 'UTC' });
+  assert.equal(r.status, 0, r.stderr);
+  const lines = readFileSync(join(out, 'tasks.txt'), 'utf8').split('\n');
+  const at = lines.findIndex((l) => /^no task\s/.test(l));
+  assert.ok(at > 0, lines.join('\n'));
+  assert.match(lines[at], /\s10 calls$/, 'every call in no task');
+  const M = (n) => `${((n * OPUS) / 1e6).toFixed(1)}M`;
+  assert.deepEqual(lines.slice(at + 1, at + 4), [
+    `  ${ids[1]}  2026-10-21 10:00  4 calls  ${M(4)}  look at the week`, // its agent's two calls its own, never its brief
+    `  ${ids[0]}  2026-10-20 10:00  3 calls  ${M(3)}  ${'Read the forecast tiles and find why the cache misses after midnight in every zone, then fix it'.slice(0, 60)}`,
+    `  ${ids[2]}  2026-10-22 10:00  2 calls  ${M(2)}  tidy the tiles`,
+  ], 'three of four, heaviest first');
+  assert.doesNotMatch(lines.join('\n'), new RegExp(`${ids[3]}|AGENT BRIEF|later prompt`));
+  assert.equal(lines.slice(at + 4).join(''), '', 'the fourth left out');
 });

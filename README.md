@@ -423,6 +423,17 @@ A step with `device:` gets every tool without it. A resumed step keeps the tools
 review compares Sonnet's steps with Opus's: their failures, climbs and review findings. If one kind of step does
 worse on Sonnet, move it back to Opus. `design/orchestrator.md` §1 to §3.
 
+Before a step that builds, `k run` runs the scout once. That covers an agent step on a rung that builds, the build
+run after a design, and a `[heavy]` step's fix step. The scout is a small headless session, at most 15 calls and 3
+minutes. It takes the model, effort and tools of Claude Code's own `agents/scout.md` and is asked which files and
+lines the step's `what:` will touch. A fix step's scout also gets the job's command and the end of its log. The
+answer goes into `steps/S-n/pointers.md` and into the brief as a `## Pointers` section. When nothing comes back, the
+section says `none found` and why: no agent file (no scout runs then), an empty answer, a failure or a timeout. The
+scout never fails the step. A retry, a resume or a later run of the same step reads `pointers.md` again and starts no
+second scout. A review, a design run and a step on a rung that only designs run none. The scout's run is recorded as
+`steps/S-n/scout-<k>.json`, so `k cost` and `k usage` count its session under the step. The workspace's `scout`
+(`agent`, `calls`, `minutes`) can change the agent file and the budget.
+
 ### Escalation: a step that keeps failing goes one model up
 
 kirunak counts failures and hands a step up a **ladder** of models; a session's own opinion of its depth is not the
@@ -487,9 +498,10 @@ It is yours alone: the skill is closed to the model, a Skill call of it is refus
 arrives as your prompt, and in a `claude` run that another claude started it lifts nothing. A shell command that runs
 the hook's scripts is refused as well, since the hook's events come from Claude Code.
 
-**Switches.** In the workspace module, `hook: { enabled, block, repeats, commands }`: `enabled: false` turns the hook
-off, `block: false` turns the block off and keeps the message, `repeats` is the repeat that fires (2), and `commands`
-is a list of regular expressions for more commands to count beyond the usual test and build runners. `k doctor` says
+**Switches.** In the workspace module, `hook: { enabled, block, repeats, commands, jobLog }`: `enabled: false` turns
+the hook off, `block: false` turns the block off and keeps the message, `repeats` is the repeat that fires (2),
+`commands` is a list of regular expressions for more commands to count beyond the usual test and build runners, and
+`jobLog` is a heavy queue's job log that failed jobs count from, however they were launched (none by default). `k doctor` says
 when the hook or the block is off. Every fire, block, lift, refused lift and override is a line in `escalate.log` in
 the state folder, with the trigger, the rung and the signature counted. The hook's state files take a lock, so two
 hook calls at one instant do not lose a block or a lift.
@@ -508,10 +520,10 @@ tap opens are Claude Code's, and every stop shows in `k waiting` and `k board --
 from every Claude Code transcript on this machine and writes it to `<KIRUNAK_HOME>/usage/<date>/`: `calls.jsonl`
 (every call, and a mark for each command, skill or k or git command that says what a session turned to), `report.txt` (with every agent past 100 calls: its type, calls, weight, task and step), `ttl.txt` (the
 week under a 5-minute and a 1-hour cache), `carry.txt`, `writes.txt`, `escalations.txt` (with the steps stopped for
-the owner by reason and by task, each task once however many worktrees it has), `quality.txt` and `.tsv`, `compact.txt`, `replay.txt` and `.tsv` (the handover replayed),
+the owner by reason and by task, each task once however many worktrees it has), `quality.txt` and `.tsv`, `compact.txt`, `replay.txt` and `.tsv` (the handover replayed, and the headless `k run` sessions replayed at kirunak's own 183,000 window beside today's 500,000: their count, both weights and the difference; it sets no window),
 `fable.txt` (each Fable step and agent: its weight, calls, first context, whether it designed, reviewed or took an
 escalation, a `fable-step` agent counted an escalation only after a climb of its step or session in the hour before it,
-and whether its design was redone), `summary.txt`, and `tasks.txt` and `.tsv` (each task's and step's weight, heaviest first, "no task" last, a task's "no step" weight split by what its session was doing: intake, review and merge, k-done, a step's follow-up, other). It prints
+and whether its design was redone), `summary.txt`, and `tasks.txt` and `.tsv` (each task's and step's weight, heaviest first, "no task" last, a task's "no step" weight split by what its session was doing: intake, review and merge, k-done, a step's follow-up, other, each kind and "no task" naming its three heaviest sessions). It prints
 the summary, the tasks and the review folder. A transcript cut short or unreadable is skipped and counted. The
 `usage-review` skill (`/usage-review`) runs it once a week, compares with the last review in `usage.reviews`, answers
 that folder's `standing.md` and writes the new review there.

@@ -301,7 +301,17 @@ pending  →  ready  →  running  →  done
     is still the failed job's (`<the why below>, and the fix step S-n-F<k> changed nothing`); else its bare `finished`
     line takes back the failure before it, which does not count toward the step's two, and the next pass runs the
     heavy step again. A failure on an unchanged checkout after two fix steps since the step's count last started
-    afresh stops it: `failed after two fix steps (S-n-F1, S-n-F2): <the why below>`. The why is `failed on an
+    afresh stops it: `failed after two fix steps (S-n-F1, S-n-F2): <the why below>`. A job failing again after a fix
+    step changed the checkout is counted as the escalation hook counts a fix that failed (gulnya/usage-improve-12-13
+    AC-5): only after a fix step whose last line is a bare `finished` (one k run was stopped in, or that changed
+    nothing, is no fix that failed), a `hook fired` line in `escalate.log` with `by: 'k run'`, signed from the guard's
+    row in heavy-lock's job log (`hook.jobLog`, or `HEAVY_LOCK_HOME`'s) naming the task and step (its kind, repo and
+    what), and the next fix step climbs one rung above the builder's (as far as the top), running as that rung's mode
+    says: on a build rung one session there with the builder's tools (`started (opus high, session …, rung opus)`); on
+    a design rung a design run there with the narrow tools, its one output `steps/S-n-F<k>/design-<j>.md` (`rung fable
+    design`), then a build run on the builder's rung from the fix brief naming that design (`rung fable build on opus
+    high`), both under the fix id, either failing stopping the step for the owner. The failure after the last fix step
+    is a `repeat after fire` line before the stop, when both fix steps finished. The why is `failed on an
     unchanged checkout (<dir> at <short head>): a rerun would fail the same way`. A new commit, a changed
     status, or a command changed in plan.md since the failed job (its record's command) runs it again; a timeout (exit 124) is always retried; a command with no checkout, and a failure with no job
     (a device not claimed), keep the retry. A job that exits 0 without every output stops in the same pass, with no

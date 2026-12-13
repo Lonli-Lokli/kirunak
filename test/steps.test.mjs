@@ -644,3 +644,33 @@ test('E-2 (asilak/kirunak-cross-platform): progress.md checked out with CRLF rea
   assert.deepEqual(signOff(crlf).steps, ['S-3']);
   assert.equal(lastOf(crlf, 'S-3'), 'started');
 });
+
+// gulnya/usage-improve-12-13 AC-5: a [heavy] step's fix steps are counted by id (a fix step on a design rung starts
+// twice, its design run and its build run), and only a fix step that ended with a bare `finished` changed the
+// checkout, so only after it is the job failing again a fix that failed.
+test('fixStepsOf counts each fix id once and starts afresh at a stop; fixFinished is true only after a bare finished (gulnya/usage-improve-12-13 AC-5)', () => {
+  const at = (rest) => `2026-12-13 20:00 ${rest}`;
+  const lines = (...xs) => `${xs.map(at).join('\n')}\n`;
+  const twice = lines('S-1 failed: exit 1', 'S-1-F1 started (opus high, session a)', 'S-1-F1 finished', 'S-1 failed: exit 1',
+    'S-1-F2 started (fable high, session b, rung fable design)', 'S-1-F2 started (opus high, session c, rung fable build on opus high)');
+  assert.equal(steps.fixStepsOf(twice, 'S-1'), 2);
+  assert.equal(steps.fixStepsOf(`${twice}${lines('S-1 escalated: stopped for the owner, x')}`, 'S-1'), 0);
+  const f1 = (end) => lines('S-1 failed: exit 1', 'S-1-F1 started (opus high, session a)', ...(end ? [end] : []));
+  for (const [end, want] of [[null, false], ['S-1-F1 finished: changed nothing', false], ['S-1-F1 finished: NEEDS-OWNER', false],
+    ['S-1-F1 failed: exit 1', false], ['S-1-F1 finished', true]]) {
+    assert.equal(steps.fixFinished(f1(end), 'S-1', 1), want, end ?? 'started, no end');
+  }
+  assert.equal(steps.fixFinished(`${f1('S-1-F1 finished')}${lines('S-1-F1 started (opus high, session d)')}`, 'S-1', 1), false, 'a later start');
+  assert.equal(steps.fixFinished(`${f1('S-1-F1 finished')}${lines('S-1 escalated: stopped for the owner, x')}`, 'S-1', 1), false, 'a stop');
+  assert.equal(steps.fixFinished(f1('S-1-F1 finished'), 'S-1', 2), false, 'another fix step');
+});
+
+test('fixRunOf: the first fix step is the builder\'s; the second climbs one rung, a design rung as a design run then the builder\'s build run (gulnya/usage-improve-12-13 AC-5)', () => {
+  const ws = { builder: { rung: 'opus', tools: ['Read', 'Edit', 'Bash'] } };
+  assert.deepEqual(steps.fixRunOf(ws, 1), { model: 'opus', effort: 'high', tools: ['Read', 'Edit', 'Bash'] });
+  const up = steps.fixRunOf(ws, 2);
+  assert.deepEqual([up.model, up.effort, up.tools, up.from, up.rung.model], ['opus', 'high', ['Read', 'Edit', 'Bash'], 'opus', 'fable']);
+  assert.deepEqual(up.design, { model: 'fable', effort: 'high', tools: steps.NARROW_TOOLS });
+  const built = steps.fixRunOf({ builder: { rung: 'sonnet', tools: ['Read'] } }, 2);
+  assert.deepEqual([built.model, built.effort, built.tools, built.from, built.rung.model, built.design], ['opus', 'high', ['Read'], 'sonnet', 'opus', null]);
+});

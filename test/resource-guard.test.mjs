@@ -351,7 +351,11 @@ test('a dead owner\'s job pid that names a group this user cannot signal is not 
   mkdirSync(lock, { recursive: true });
   writeFileSync(join(lock, 'owner.json'), JSON.stringify({ session: 'gone', what: 'build', pid: await deadPid(), job: Number(other[0]), jobStart: new Date().toISOString(), since: new Date().toISOString() }));
   const running = g.run({ session: 's', what: 'x', maxMinutes: 1, cwd: home, command: sh('echo ran') });
-  const r = await Promise.race([running, sleep(1000).then(() => null)]);
+  // A guard that waited would wait until the lock folder went, so the race need only be shorter than for ever: 30 s,
+  // since 1 s was lost beside a simulator job (16.8 s seen, gulnya/usage-improve-12-13 S-4, 2026-12-13).
+  let timer;
+  const r = await Promise.race([running, new Promise((res) => (timer = setTimeout(() => res(null), 30000)))]);
+  clearTimeout(timer);
   if (!r) rmSync(lock, { recursive: true, force: true });
   await running;
   assert.equal(r?.exitCode, 0, `the job waited behind group ${other[0]}`);

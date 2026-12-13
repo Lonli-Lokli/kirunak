@@ -609,7 +609,14 @@ which agents lift a block is the hook's own check); UserPromptSubmit; UserPrompt
 PostModelSwitch; and Stop, which closes the main session's turn and keeps its background tasks for the handover's
 agent records (`orchestrator.md` §5, R6). A failed build or
 test command is given a signature (the runner, and the failing test or error with line numbers and times left out;
-`heavy-lock.mjs`'s wrapped command counts as the command, and `hook.commands` adds more). It is counted as a repeat
+`heavy-lock.mjs`'s wrapped command counts as the command, and `hook.commands` adds more). A job heavy-lock ran counts
+from its own job log (`heavy-jobs.jsonl` in `HEAVY_LOCK_HOME` when that is set, else the workspace's `hook.jobLog`,
+else none), whatever launched it (a script, `sh -c`, a command before it): on a failed Bash call and on a background
+command's end the hook reads the rows written since its last read (an offset and the newest row's time in the session's
+state file, so a log replaced or cut never counts a row twice) whose `session` is the hook's, and signs each failed
+one by its kind, repo and what. The call's command, or a background note's output, is read only when that read found
+no failed row of the session (a build that never ran through heavy-lock), and with no log named the hook reads
+commands alone (gulnya/usage-improve-12-13 AC-5). It is counted as a repeat
 when the same signature fails again after the session edited something in between. A rerun with no edit, a green run,
 a test written red and then fixed, and an edit that did not apply are not repeats. A known runner's log with no
 failure line left in it (an xcodebuild or Gradle output cut short) counts nothing; a command known only from the
@@ -668,7 +675,7 @@ script file, python, a computed path or a shell that hides the script's name can
 **Open**: an edit refused at a permission prompt fires no failure event, so its flag stays and the hook may fire one
 repeat late, never early.
 
-**Switches and records.** `hook.enabled`, `hook.block`, `hook.repeats` and `hook.commands` in the workspace
+**Switches and records.** `hook.enabled`, `hook.block`, `hook.repeats`, `hook.commands` and `hook.jobLog` in the workspace
 (`plugins.md` §3); `k doctor` says when the hook or the block is off. Every fire, block, lift, refusal and override is
 a line in `$KIRUNAK_HOME/escalate.log` (time, session, agent, task, step, trigger `hook fired`, `hook blocked`, `block
 lifted`, `/k-go-on override`, `lift refused` or `/k-go-on refused: nested run`, the rung from and to, the signature).

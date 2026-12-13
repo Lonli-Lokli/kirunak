@@ -900,9 +900,13 @@ const VERBS = {
   async start({ ws, pos, flags }) {
     const id = need(pos[0], 'task id');
     const s = need(session(flags), '--session (or $CLAUDE_CODE_SESSION_ID)');
-    if (flags['dry-run']) return { text: `would record ${id} as session ${s}'s task` };
-    await handoff.start({ ws, id, session: s });
-    return { text: `session ${s}: ${id}` };
+    const line = (step) => `${step} resumed (session ${s})`;
+    if (flags['dry-run']) {
+      const would = handoff.resumesOf(ws, id, s).map((step) => `would write ${line(step)}`);
+      return { text: [`would record ${id} as session ${s}'s task`, ...would].join('\n') };
+    }
+    const r = await handoff.start({ ws, id, session: s });
+    return { text: [`session ${s}: ${id}`, ...r.resumed.map(line)].join('\n') };
   },
 
   async handoff({ ws, pos, flags }) {

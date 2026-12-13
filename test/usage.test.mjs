@@ -3,6 +3,7 @@
 // counted (E-1), and the review's own checks moved from gulnya's quality.test.mjs.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { k, makeWorkspace, tempDir } from './helpers.mjs';
@@ -381,4 +382,39 @@ test('a message over several lines counts its largest output once, with that lin
     ['2026-10-20T11:00:00.000Z', 50, 7, 10],
     ['2026-10-20T12:00:00.000Z', 90, 40, 10],
   ]);
+});
+
+// AC-10 (gulnya/usage-improve-12-13): compact.txt places a fire's cwd as the compact hook does. A worktree counts as
+// its main checkout's repo wherever it lies, a Quad Damage review tree under $KIRUNAK_HOME/bugs included; one gone
+// (removed after its review) is still known by that path; a folder in no repo stays outside.
+test("compact.log: a worktree of a handover repo, a bug's review tree outside the repos' folder included, is inside (AC-10)", () => {
+  const src = tempDir('kirunak-src-'), home = tempDir('kirunak-home-'), main = join(src, 'weather');
+  const git = (cwd, ...a) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd, stdio: 'pipe' });
+  mkdirSync(main);
+  git(main, 'init', '-q');
+  writeFileSync(join(main, 'a.txt'), 'a\n');
+  git(main, 'add', 'a.txt');
+  git(main, 'commit', '-q', '-m', 'a');
+  const tree = join(home, 'bugs', 'weather', 'tiles-miss', 'review-1', 'tree');
+  mkdirSync(dirname(tree), { recursive: true });
+  git(main, 'worktree', 'add', '-q', '--detach', tree);
+  mkdirSync(join(tree, 'lib'));
+  const roots = rootsOf({ repos: [{ name: 'weather', root: main }], compact: { alsoIn: [] } });
+  assert.equal(roots.inRoots(tree), true, 'the review tree is weather\'s worktree');
+  assert.equal(roots.inRoots(join(tree, 'lib')), true, 'and so is a folder in it');
+  const plain = join(home, 'notes');
+  mkdirSync(plain);
+  assert.equal(roots.inRoots(plain), false, 'a folder in no repo stays outside');
+  const other = join(tempDir('kirunak-other-'), 'elsewhere');
+  mkdirSync(other);
+  git(other, 'init', '-q');
+  assert.equal(roots.inRoots(other), false, 'a repo the workspace does not hand over stays outside');
+  const fire = (cwd) => ({ ts: '2026-12-10T10:00:00.000Z', session: 's', cwd, decision: 'allow', row: 'R4.3a', why: "user's window" });
+  const out = summarise([fire(tree), fire(tree), fire(plain)], () => [], roots.inRoots).join('\n');
+  assert.match(out, /user's window 3, inside the handover's repos 2 \(expected 0\); outside the repos 1 fires/);
+  // The review removes its tree when done: the path alone still names the repo.
+  git(main, 'worktree', 'remove', '--force', tree);
+  assert.equal(existsSync(tree), false);
+  assert.equal(roots.inRoots(tree), true, 'a gone review tree is still weather\'s');
+  assert.equal(roots.inRoots(join(home, 'bugs', 'nowhere', 'x', 'review-1', 'tree')), false, 'a repo not in the workspace is not');
 });

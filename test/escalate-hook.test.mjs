@@ -1,7 +1,8 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import {
-  chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmdirSync, statSync, utimesSync, writeFileSync,
+  appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmdirSync, statSync, utimesSync,
+  writeFileSync,
 } from 'node:fs';
 import { devNull, homedir } from 'node:os';
 import { join } from 'node:path';
@@ -9,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  commandOf, costOf, count, EFFORTS as HOOK_EFFORTS, familyOf as hookFamily, message, modelOf, notificationOf, prune, readState, runEnd,
+  commandOf, costOf, count, EFFORTS as HOOK_EFFORTS, familyOf as hookFamily, message, modelOf, newJobs, notificationOf, prune, readState, runEnd,
   redirectOf, rungFor, signatureOf, statePath, unfitFor, withState,
 } from '../hooks/escalate-state.mjs';
 import { ancestry, nested, override } from '../hooks/kirunak-escalate.mjs';
@@ -410,8 +411,9 @@ function cleanEnv(extra = {}) {
   return { ...env, ...extra };
 }
 
+// Every run reads heavy-lock's job log in a folder of its own beside the home (HEAVY_LOCK_HOME), never the machine's.
 function run(script, input, home, env = {}) {
-  const r = spawnSync(process.execPath, [script], { input: JSON.stringify(input), env: cleanEnv({ KIRUNAK_HOME: home, ...env }), encoding: 'utf8' });
+  const r = spawnSync(process.execPath, [script], { input: JSON.stringify(input), env: cleanEnv({ KIRUNAK_HOME: home, HEAVY_LOCK_HOME: join(home, '..', 'heavy'), ...env }), encoding: 'utf8' });
   assert.equal(r.status, 0, r.stderr);
   return { stdout: r.stdout, out: r.stdout.trim() ? JSON.parse(r.stdout) : null };
 }
@@ -607,7 +609,9 @@ test('a background build is noted at launch and counted from its notification an
 // stand-in ./gradlew that fails one test the way Gradle prints it, with a lock folder of its own (HEAVY_LOCK_HOME), never
 // the live lock. Claude Code's notification names the job by its description, else by its command, with &, < and >
 // written as entities, and its output file holds nothing when the command sends its output to a file of its own. The
-// script is HEAVY_LOCK_SCRIPT's, else a gulnya checkout's beside this one; with neither, the test is skipped.
+// script is HEAVY_LOCK_SCRIPT's, else a gulnya checkout's beside this one; with neither, the test is skipped. Since
+// gulnya/usage-improve-12-13 AC-5 the hook counts the job from heavy-lock's job log, under the job's signature; the
+// notification's output is read only when the log has no row of the session, as when the hook reads another log.
 const HEAVY_LOCK = process.env.HEAVY_LOCK_SCRIPT || join(homedir(), 'sources', 'gulnya', 'tools', 'heavy-lock.mjs');
 const entities = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
@@ -618,8 +622,9 @@ test('heavy-lock.mjs failing the same test in the background, after an edit twic
       { label: 'by its command' },
       { label: 'its output in a file of its own', description: 'Run the engine tests into a file', redirect: 'out/gradle.txt' },
     ];
-    for (const { label, description, redirect } of cases) {
+    for (const [{ label, description, redirect }, logged] of cases.flatMap((c) => [[c, true], [c, false]])) {
       const h = makeHome();
+      const seen = logged ? {} : { HEAVY_LOCK_HOME: join(h.top, 'another-log') };
       hook(start('claude-opus-5-5'), h.home);
       const repo = join(h.top, 'words');
       mkdirSync(join(repo, 'out'), { recursive: true });
@@ -645,20 +650,159 @@ test('heavy-lock.mjs failing the same test in the background, after an edit twic
         return hook({
           session_id: 's1', hook_event_name: 'UserPromptSubmit',
           prompt: `<task-notification>\n<task-id>bjob${n}</task-id>\n<tool-use-id>toolu_0${n}</tool-use-id>\n<output-file>${output}</output-file>\n<status>failed</status>\n<summary>Background command "${entities(description ?? command)}" failed with exit code 1</summary>\n</task-notification>`,
-        }, h.home);
+        }, h.home, seen);
       };
+      const named = logged ? 'words engine tests' : 'ScoreTest > adds a word\'s letters()';
       assert.equal(job().stdout, '', label);
-      assert.deepEqual(Object.values(h.state().failures).map((f) => f.label), ['ScoreTest > adds a word\'s letters()'], label);
+      assert.deepEqual(Object.values(h.state().failures).map((f) => f.label), [named], label);
       freeze(edit(), h.home);
       assert.equal(job().stdout, '', label);
       freeze(edit(), h.home);
       const r = job();
-      assert.match(textOf(r) ?? '', /^kirunak: ScoreTest > adds a word's letters\(\) failed again after 2 fixes\./, label);
+      assert.ok((textOf(r) ?? '').startsWith(`kirunak: ${named} failed again after 2 fixes.`), `${label}, logged ${logged}: ${textOf(r)}`);
       assert.deepEqual(h.log().map((l) => l.trigger), ['hook fired'], label);
       assert.deepEqual(h.state().background, {}, label);
       assert.ok(!existsSync(join(h.top, 'heavy', 'heavy.lock')), `the test's own lock is released (${label})`);
     }
   });
+
+// AC-5 (gulnya/usage-improve-12-13): the hook counts a failed heavy job from heavy-lock's own job log, whatever launched
+// it. heavy-lock.mjs runs a stand-in ./gradlew that fails, with a lock folder and job log of its own (HEAVY_LOCK_HOME),
+// wrapped as a session wraps it: in a script, in `sh -c`, with a command before it. None of these is a command the
+// hook's parser reads (11-29's notes: 325 of 467 failed jobs), so only the log's row counts it.
+const wrappedJob = (h, { wrap, session = 's1', what = 'words engine tests' }) => {
+  const repo = join(h.top, 'words');
+  if (!existsSync(join(repo, 'gradlew'))) {
+    mkdirSync(repo, { recursive: true });
+    writeFileSync(join(repo, 'gradlew'), '#!/bin/sh\necho "ScoreTest > adds a word\'s letters() FAILED"\nexit 1\n');
+    chmodSync(join(repo, 'gradlew'), 0o755);
+  }
+  const locked = `node ${HEAVY_LOCK} run --session ${session} --expect-minutes 1 --max-minutes 2 --what "${what}" -- ./gradlew :engine:jvmTest`;
+  writeFileSync(join(repo, 'x.sh'), `#!/bin/sh\n${locked}\n`);
+  const command = {
+    script: `cd ${repo} && bash x.sh`,
+    'sh -c': `cd ${repo} && sh -c '${locked}'`,
+    'a command before it': `cd ${repo} && S=1; ${locked}`,
+  }[wrap];
+  const r = spawnSync('/bin/sh', ['-c', command], {
+    encoding: 'utf8', timeout: 60_000,
+    env: cleanEnv({ HEAVY_LOCK_HOME: join(h.top, 'heavy'), HEAVY_LOCK_K: join(h.top, 'no-k'), KIRUNAK_HOME: h.home }),
+  });
+  assert.equal(r.status, 1, `${wrap}: ${r.stderr}`);
+  return failure({}, command, `Exit code 1\n${r.stdout}${r.stderr}`);
+};
+
+test('a wrapped heavy-lock job failing three times with an edit between each fires "failed again after 2 fixes", counted from the job log (AC-5)',
+  { skip: !existsSync(HEAVY_LOCK) && `no heavy-lock.mjs at ${HEAVY_LOCK}` }, () => {
+    for (const wrap of ['script', 'sh -c', 'a command before it']) {
+      const h = makeHome();
+      hook(start('claude-opus-5-5'), h.home);
+      const first = wrappedJob(h, { wrap });
+      assert.equal(commandOf(first.tool_input.command), null, `${wrap}: the parser reads no build in it`);
+      assert.equal(hook(first, h.home).stdout, '', wrap);
+      assert.deepEqual(Object.values(h.state().failures).map((f) => [f.kind, f.label]), [['heavy-job', 'words engine tests']], wrap);
+      freeze(edit(), h.home);
+      assert.equal(hook(wrappedJob(h, { wrap }), h.home).stdout, '', wrap);
+      freeze(edit(), h.home);
+      const r = hook(wrappedJob(h, { wrap }), h.home);
+      fits(textOf(r).split('\n'));
+      assert.match(textOf(r), /^kirunak: words engine tests failed again after 2 fixes\./, wrap);
+      const log = h.log();
+      assert.deepEqual(log.map((l) => [l.trigger, l.count, l.signature.kind, l.signature.label]), [['hook fired', 2, 'heavy-job', 'words engine tests']], wrap);
+      assert.ok(!existsSync(join(h.top, 'heavy', 'heavy.lock')), `the test's own lock is released (${wrap})`);
+    }
+  });
+
+test('a wrapped job failing again with no edit between climbs nothing; a Quad Damage fixing session and another session\'s job count nothing (AC-5)',
+  { skip: !existsSync(HEAVY_LOCK) && `no heavy-lock.mjs at ${HEAVY_LOCK}` }, () => {
+    // fail, edit, fail, fail: the last is a rerun, never a fix that failed.
+    const rerun = makeHome();
+    hook(start('claude-opus-5-5'), rerun.home);
+    const outs = [hook(wrappedJob(rerun, { wrap: 'script' }), rerun.home)];
+    freeze(edit(), rerun.home);
+    outs.push(hook(wrappedJob(rerun, { wrap: 'script' }), rerun.home), hook(wrappedJob(rerun, { wrap: 'script' }), rerun.home));
+    assert.equal(outs.map((r) => r.stdout).join(''), '');
+    assert.deepEqual(Object.values(rerun.state().failures).map((f) => f.repeats), [1]);
+    assert.deepEqual(rerun.log(), []);
+    // A Quad Damage fixing session (KIRUNAK_BUG_FIX): quiet, nothing written.
+    const env = { KIRUNAK_BUG_FIX: 'hub/a' };
+    const fix = makeHome();
+    const quiet = [hook(wrappedJob(fix, { wrap: 'sh -c' }), fix.home, env)];
+    for (let i = 0; i < 2; i++) {
+      freeze(edit(), fix.home, env);
+      quiet.push(hook(wrappedJob(fix, { wrap: 'sh -c' }), fix.home, env));
+    }
+    assert.deepEqual([quiet.map((r) => r.stdout).join(''), fix.files(), fix.log()], ['', [], []]);
+    // Another session's job, in the same log: the hook of s1 counts none of it.
+    const other = makeHome();
+    hook(start('claude-opus-5-5'), other.home);
+    const theirs = [hook(wrappedJob(other, { wrap: 'a command before it', session: 'someone-else' }), other.home)];
+    for (let i = 0; i < 2; i++) {
+      freeze(edit(), other.home);
+      theirs.push(hook(wrappedJob(other, { wrap: 'a command before it', session: 'someone-else' }), other.home));
+    }
+    assert.equal(theirs.map((r) => r.stdout).join(''), '');
+    assert.deepEqual([Object.keys(other.state().failures), other.log()], [[], []]);
+  });
+
+// A job log row as heavy-lock writes it (gulnya tools/heavy-lock.mjs), one line.
+const jobRow = (ts, extra = {}) => `${JSON.stringify({
+  ts, session: 's1', what: 'words engine tests', kind: 'gradle-tests', repo: 'words', minutes: 1, exit: 1, task: null, step: null, ...extra,
+})}\n`;
+
+test('a passed job\'s row in the log leaves a bare Gradle failure that never ran through heavy-lock counted from its command (AC-5, R-1)', () => {
+  const h = makeHome();
+  hook(start('claude-opus-5-5'), h.home);
+  mkdirSync(join(h.top, 'heavy'), { recursive: true });
+  appendFileSync(join(h.top, 'heavy', 'heavy-jobs.jsonl'), jobRow(new Date().toISOString(), { exit: 0 }));
+  const gradle = () => hook(failure({}, './gradlew :engine:jvmTest', GRADLE_FAIL), h.home);
+  assert.equal(gradle().stdout, '');
+  assert.deepEqual(Object.values(h.state().failures).map((f) => f.label), ['ScoreTest > adds a word\'s letters()']);
+  freeze(edit(), h.home);
+  assert.equal(gradle().stdout, '');
+  freeze(edit(), h.home);
+  assert.match(textOf(gradle()) ?? '', /^kirunak: ScoreTest > adds a word's letters\(\) failed again after 2 fixes\./);
+});
+
+test('the job log is the workspace\'s hook.jobLog when HEAVY_LOCK_HOME is unset; with neither, no log is read and nothing is kept of one (AC-5, R-2)', () => {
+  const logs = tempDir('kirunak-joblog-');
+  const jobLog = join(logs, 'heavy-jobs.jsonl');
+  const none = { HEAVY_LOCK_HOME: '' };
+  const wrapped = () => failure({}, 'cd /tmp/words && bash x.sh', 'Exit code 1\n');
+  const h = makeHome({ jobLog });
+  hook(start('claude-opus-5-5'), h.home, none);
+  const outs = [];
+  for (let i = 0; i < 3; i++) {
+    if (i) freeze(edit(), h.home, none);
+    appendFileSync(jobLog, jobRow(new Date(Date.UTC(2026, 11, 13, 20, i)).toISOString()));
+    outs.push(hook(wrapped(), h.home, none));
+  }
+  assert.deepEqual(outs.slice(0, 2).map((r) => r.stdout), ['', '']);
+  assert.match(textOf(outs[2]) ?? '', /^kirunak: words engine tests failed again after 2 fixes\./);
+  // No HEAVY_LOCK_HOME and no hook.jobLog: the same three calls count nothing, and the state keeps no offset.
+  const bare = makeHome();
+  hook(start('claude-opus-5-5'), bare.home, none);
+  const quiet = [];
+  for (let i = 0; i < 3; i++) {
+    if (i) freeze(edit(), bare.home, none);
+    quiet.push(hook(wrapped(), bare.home, none));
+  }
+  assert.equal(quiet.map((r) => r.stdout).join(''), '');
+  assert.deepEqual([Object.keys(bare.state().failures), bare.state().jobs ?? null, bare.log()], [[], null, []]);
+});
+
+test('a job log replaced or cut never gives a row at or before the newest one counted (AC-5, R-5)', () => {
+  const path = join(tempDir('kirunak-joblog-'), 'heavy-jobs.jsonl');
+  const [one, two, three] = ['2026-12-13T20:00:00.000Z', '2026-12-13T20:01:00.000Z', '2026-12-13T20:02:00.000Z'];
+  writeFileSync(path, jobRow(one) + jobRow(two));
+  const state = {};
+  assert.deepEqual(newJobs(state, path, 's1').map((r) => r.ts), [one, two]);
+  writeFileSync(path, jobRow(one));
+  assert.deepEqual(newJobs(state, path, 's1').map((r) => r.ts), []);
+  appendFileSync(path, jobRow(three));
+  assert.deepEqual(newJobs(state, path, 's1').map((r) => r.ts), [three]);
+  assert.deepEqual(newJobs({}, null, 's1'), []);
+});
 
 // ---- k run's push (S-2 design R7.2, E-16; S-7) ----
 

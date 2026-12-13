@@ -58,5 +58,5 @@ after the review, for the owner to approve and run first, so the week runs on th
   session or agent lives and how large it starts, much more than how big one file read is.
 - `ttl.txt` replays the week under a 5-minute and a 1-hour cache, main sessions and agents apart: the evidence for
   `promptCacheTtl` and `subagentPromptCacheTtl`, which k doctor checks against the workspace's `cache` block.
-- `replay.txt` replays the handover at each size from 100k to 300k; `measured:` is what it saved this week.
+- `replay.txt` replays the handover from 100k to 300k (`measured:` its saving) and headless k run sessions at 183k.
 - `transcripts skipped` counts transcripts cut short or unreadable, left out whole: many means the numbers are low.
