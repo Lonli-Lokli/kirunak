@@ -546,22 +546,29 @@ test('a [heavy] step whose job passed but wrote not its outputs stops for the ow
 
 // gulnya/usage-improve-11-22 AC-9: a [heavy] step failing on an unchanged checkout starts a fix step, S-n-F<k>, a
 // builder session briefed with the job's record, before the heavy step runs again. `fix(step, n)` is the fix
-// session's work; the guard's n-th job answers `answer(n)`, and a passing one writes the step's outputs.
-async function fixFixture(answer, fix) {
+// session's work; the guard's n-th job answers `answer(n)`, and a passing one writes the step's outputs. A fix step's
+// call on the design rung (fable, gulnya/usage-improve-12-13 AC-5) is its design run: `design(step, n)`, by default
+// writing steps/<fix id>/design-1.md; those calls are `designs`, the rest of the fix steps' calls `fixes`. `builder`
+// replaces the workspace's builder entry.
+async function fixFixture(answer, fix, { design, builder } = {}) {
   const c = checkoutFixture();
   const w = await approvedWorkspace(heavyIn(`cd ${c.dir} && npm test`));
-  w.ws.builder = { rung: 'opus', tools: ['Read', 'Edit', 'Bash'] };
+  w.ws.builder = builder ?? { rung: 'opus', tools: ['Read', 'Edit', 'Bash'] };
   const jobs = [];
   heavyGuard(w, jobs, (n) => {
     const r = answer(n, w);
     if (r.exitCode === 0) for (const o of OUTPUTS['S-1']) put(w, o);
     return r;
   });
-  const calls = fakeRunner(w, (step, n) => (step.env.KIRUNAK_STEP.startsWith('S-1-F') ? fix(step, n, c, w) : 'write'));
+  const designRun = design ?? ((step) => (put(w, `steps/${step.env.KIRUNAK_STEP}/design-1.md`, 'the design\n'), 'nothing'));
+  const calls = fakeRunner(w, (step, n) => {
+    if (!step.env.KIRUNAK_STEP.startsWith('S-1-F')) return 'write';
+    return step.model === 'fable' ? designRun(step, n, c, w) : fix(step, n, c, w);
+  });
   const lines = [];
   const r = await run({ ws: w.ws, id: w.id, watch: true, intervalMs: 20, out: (l) => lines.push(l) });
-  const fixes = calls.filter((x) => x.env.KIRUNAK_STEP.startsWith('S-1-F'));
-  return { c, w, jobs, calls, fixes, lines, r };
+  const ofFix = calls.filter((x) => x.env.KIRUNAK_STEP.startsWith('S-1-F'));
+  return { c, w, jobs, calls, fixes: ofFix.filter((x) => x.model !== 'fable'), designs: ofFix.filter((x) => x.model === 'fable'), lines, r };
 }
 const RED = (n) => ({ exitCode: 1, log: `compile error ${n}\nTest FAILED` });
 
@@ -627,24 +634,36 @@ const escalateLog = (w) => {
   return existsSync(path) ? readFileSync(path, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
 };
 
-test('a heavy step\'s job failing again after a fix step changed the checkout writes escalate.log\'s fire, and the next fix step runs one rung up (gulnya/usage-improve-12-13 AC-5)', async () => {
-  // The guard's row of each job in heavy-lock's job log, as heavy-lock writes it for a k run step (its session, task
-  // and step), beside a row of another step that failed too.
-  const rows = [];
-  const logged = (n, w2) => {
-    const at = { ts: new Date().toISOString(), session: `kirunak:${w2.id}`, kind: 'gradle-tests', repo: 'words', minutes: 0.01, exit: 1, task: w2.id };
+// The guard's row of each job in heavy-lock's job log, as heavy-lock writes it for a k run step (its session, task and
+// step), beside a row of another step that failed too; the n-th job fails.
+function loggedRed(rows) {
+  return (n, w2) => {
+    const at = { ts: new Date(Date.UTC(2026, 11, 13, 20, n)).toISOString(), session: `kirunak:${w2.id}`, kind: 'gradle-tests', repo: 'words', minutes: 0.01, exit: 1, task: w2.id };
     rows.push({ ...at, what: 'words engine tests', step: 'S-1' }, { ...at, what: 'the other step', step: 'S-9' });
     writeFileSync(join(process.env.HEAVY_LOCK_HOME, 'heavy-jobs.jsonl'), rows.map((r) => `${JSON.stringify(r)}\n`).join(''));
     return RED(n);
   };
-  const { w, jobs, fixes } = await fixFixture(logged, (step, n, co, w2) => {
-    co.commit(`fix ${n}\n`);
-    put(w2, `steps/${step.env.KIRUNAK_STEP}/report.md`, 'tried\n');
-    return 'nothing';
-  });
+}
+const commits = (step, n, co, w2) => {
+  co.commit(`fix ${n}\n`);
+  put(w2, `steps/${step.env.KIRUNAK_STEP}/report.md`, 'tried\n');
+  return 'nothing';
+};
+
+test('a heavy step\'s job failing again after a fix step changed the checkout writes escalate.log\'s fire, and the next fix step climbs to the design rung: a design run there, then a build run as the builder (gulnya/usage-improve-12-13 AC-5)', async () => {
+  const rows = [];
+  const { w, jobs, calls, fixes, designs } = await fixFixture(loggedRed(rows), commits);
   assert.equal(jobs.length, 3);
-  assert.deepEqual(fixes.map((f) => [f.env.KIRUNAK_STEP, f.model, f.effort]), [['S-1-F1', 'opus', 'high'], ['S-1-F2', 'fable', 'high']]);
-  assert.match(progress(w), /S-1-F2 started \(fable high, session /);
+  const ofFix = calls.filter((x) => x.env.KIRUNAK_STEP.startsWith('S-1-F'));
+  assert.deepEqual(ofFix.map((f) => [f.env.KIRUNAK_STEP, f.model, f.effort]), [['S-1-F1', 'opus', 'high'], ['S-1-F2', 'fable', 'high'], ['S-1-F2', 'opus', 'high']]);
+  const [d] = designs;
+  assert.ok(d.prompt.includes('steps/S-1-F2/design-1.md') && /Design only/.test(d.prompt), d.prompt);
+  assert.deepEqual(d.tools, ['Read', 'Edit', 'Write', 'Bash', 'Glob', 'Grep', 'Skill']);
+  const build = fixes[1];
+  assert.deepEqual(build.tools, ['Read', 'Edit', 'Bash']);
+  for (const want of ['steps/S-1-F2/design-1.md', 'Build exactly this design', 'steps/S-1-F1/report.md']) assert.ok(build.prompt.includes(want), `${want}:\n${build.prompt}`);
+  const text = progress(w);
+  assert.match(text, new RegExp(`S-1-F2 started \\(fable high, session ${d.sessionId}, rung fable design\\)\\n[^]*S-1-F2 started \\(opus high, session ${build.sessionId}, rung fable build on opus high\\)\\n[^]*S-1-F2 finished\\n`));
   const log = escalateLog(w);
   assert.deepEqual(log.map((l) => [l.trigger, l.session, l.task, l.step, l.rung.from, l.rung.to, l.count, l.signature.kind]), [
     ['hook fired', `kirunak:${w.id}`, w.id, 'S-1', 'opus', 'fable', 1, 'heavy-job'],
@@ -653,6 +672,27 @@ test('a heavy step\'s job failing again after a fix step changed the checkout wr
   assert.equal(log[0].signature.hash, log[1].signature.hash, 'one signature: the step\'s job');
   assert.deepEqual([log[0].signature.label, log[0].signature.hash], [rows[0].what, jobSignature(rows[0]).hash], 'signed from the guard\'s row of the step');
   assert.equal(log[0].by, 'k run');
+  const runs = events(w.home).filter((e) => e.kind === 'escalated-run' && e.step === 'S-1-F2');
+  assert.deepEqual(runs.map((e) => [e.phase, e.passed, e.rung.model, e.rung.mode]), [['design', true, 'fable', 'design'], ['build', true, 'fable', 'design']]);
+});
+
+test('on a build rung the climbed fix step is one session there with the builder\'s tools, no design (gulnya/usage-improve-12-13 AC-5)', async () => {
+  const { w, jobs, fixes, designs } = await fixFixture(loggedRed([]), commits, { builder: { rung: 'sonnet', tools: ['Read', 'Edit', 'Bash'] } });
+  assert.equal(jobs.length, 3);
+  assert.deepEqual([fixes.map((f) => [f.env.KIRUNAK_STEP, f.model, f.effort ?? null, f.tools]), designs.length], [
+    [['S-1-F1', 'sonnet', null, ['Read', 'Edit', 'Bash']], ['S-1-F2', 'opus', 'high', ['Read', 'Edit', 'Bash']]], 0,
+  ]);
+  assert.match(progress(w), new RegExp(`S-1-F2 started \\(opus high, session ${fixes[1].sessionId}, rung opus\\)\\n`));
+  assert.ok(!existsSync(join(w.p.dir, 'steps', 'S-1-F2', 'design-brief.md')), 'no design asked');
+  assert.deepEqual(escalateLog(w).map((l) => [l.trigger, l.rung.from, l.rung.to, l.count]), [['hook fired', 'sonnet', 'opus', 1], ['repeat after fire', 'sonnet', 'opus', 2]]);
+});
+
+test('a climbed fix step whose design run writes no design stops the heavy step for the owner: two jobs, no build run (gulnya/usage-improve-12-13 AC-5)', async () => {
+  const { w, jobs, fixes, designs, r } = await fixFixture(loggedRed([]), commits, { design: () => 'nothing' });
+  assert.deepEqual([jobs.length, designs.length, fixes.map((f) => f.env.KIRUNAK_STEP)], [2, 1, ['S-1-F1']]);
+  assert.match(r.stopped, /^S-1 its fix step S-1-F2's design run failed \(missing outputs: steps\/S-1-F2\/design-1\.md\)/);
+  assert.match(progress(w), /S-1-F2 failed: missing outputs: steps\/S-1-F2\/design-1\.md\n.*S-1 escalated: stopped for the owner/);
+  assert.deepEqual(escalateLog(w).map((l) => l.trigger), ['hook fired']);
 });
 
 test('one failure whose fix passes climbs nothing: no escalate.log line, the fix step on the builder\'s rung (gulnya/usage-improve-12-13 AC-5)', async () => {
