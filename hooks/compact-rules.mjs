@@ -147,31 +147,39 @@ function ownedRoot(root) {
   return true;
 }
 
-// The folder whose .claude/settings.local.json a session started in `cwd` reads (R2.7), as a real path: the git
-// repository's root, the main checkout's for a worktree (its `.git` file names `<main>/.git/worktrees/<name>`), else
-// `cwd` (outside git, a root that is the home directory, a root not the user's). node:fs alone, no git spawned.
-export function projectRoot(cwd, { homeDir = homedir(), mode = PROJECT_ROOT } = {}) {
-  const start = realOr(cwd);
-  if (mode === 'cwd') return start;
-  for (let dir = start; ; dir = dirname(dir)) {
+// The git checkout `dir` lies in: the nearest folder up holding a `.git`, or for a worktree (its `.git` file names
+// `<main>/.git/worktrees/<name>`) its main checkout, wherever the worktree lies; null outside git. node:fs alone, no git
+// spawned, no path made real. k usage's inRoots places a folder by it too (gulnya/usage-improve-12-13 AC-10).
+export function gitCheckout(dir) {
+  for (let at = dir; ; at = dirname(at)) {
     let st = null;
     try {
-      st = statSync(join(dir, '.git'));
+      st = statSync(join(at, '.git'));
     } catch {
       // not here: one level up
     }
     if (st) {
-      let root = dir;
       if (st.isFile()) {
-        const gitdir = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(join(dir, '.git'), 'utf8'))?.[1];
-        const at = gitdir && resolve(dir, gitdir);
-        if (at && /[/\\]\.git[/\\]worktrees[/\\][^/\\]+$/.test(at)) root = dirname(dirname(dirname(at)));
+        const gitdir = /^gitdir:\s*(.+?)\s*$/m.exec(readFileSync(join(at, '.git'), 'utf8'))?.[1];
+        const git = gitdir && resolve(at, gitdir);
+        if (git && /[/\\]\.git[/\\]worktrees[/\\][^/\\]+$/.test(git)) return dirname(dirname(dirname(git)));
       }
-      root = realOr(root);
-      return root === realOr(homeDir) || !ownedRoot(root) ? start : root;
+      return at;
     }
-    if (dirname(dir) === dir) return start;
+    if (dirname(at) === at) return null;
   }
+}
+
+// The folder whose .claude/settings.local.json a session started in `cwd` reads (R2.7), as a real path: the git
+// repository's root, the main checkout's for a worktree (gitCheckout), else `cwd` (outside git, a root that is the
+// home directory, a root not the user's).
+export function projectRoot(cwd, { homeDir = homedir(), mode = PROJECT_ROOT } = {}) {
+  const start = realOr(cwd);
+  if (mode === 'cwd') return start;
+  const found = gitCheckout(start);
+  if (!found) return start;
+  const root = realOr(found);
+  return root === realOr(homeDir) || !ownedRoot(root) ? start : root;
 }
 
 // The window one settings file sets for `model`: its `modelSettings.<model>.autoCompactWindow` (a number) beats its
