@@ -115,7 +115,7 @@ export default {
     { model: 'fable', effort: 'high', mode: 'design', attempts: 1 },
   ],
   builder: { rung: 'opus', tools: ['Read', 'Edit', 'Write', 'Bash'] },  // optional; none by default
-  hook: { enabled: true, block: true, repeats: 2, commands: [] },
+  hook: { enabled: true, block: true, repeats: 2, commands: [], jobLog: '~/queue/heavy-jobs.jsonl' },
   compact: { enabled: true, handoverSize: 150000, midStepLimit: 167000, alsoIn: [] },
   kirunakRoot: '~/code/kirunak',      // kirunak's own checkout; optional
   bugs: { reviewModel: 'opus', reviewEffort: 'high', heavyLock: 'lock run --',  // optional
@@ -174,7 +174,9 @@ export default {
 - **`hook`** switches the escalation hook (`approval.md` §7): `enabled` (default true; false makes the hook do
   nothing at all), `block` (default true; false keeps the message and sets no block), `repeats` (default 2, the repeat
   after a fix that fires), `commands` (a list of regular-expression strings for more commands to count beyond the
-  built-in build and test runners). `k install` copies the ladder and these keys into `$KIRUNAK_HOME/escalate/
+  built-in build and test runners), `jobLog` (default none: a heavy queue's job log of JSON lines, `{ ts, session,
+  kind, repo, what, exit, task, step }`, that failed jobs count from whatever launched them, resolved as
+  `usage.limitsLog` is; the queue's own `HEAVY_LOCK_HOME` overrides it). `k install` copies the ladder and these keys into `$KIRUNAK_HOME/escalate/
   config.json`, which the hook reads, because the hook imports no workspace module (it runs on every failed Bash
   call). `k doctor` says `hook off` and `block off` when either is false, and that the file disagrees with the module
   or is older than it.

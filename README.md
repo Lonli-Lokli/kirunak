@@ -487,9 +487,10 @@ It is yours alone: the skill is closed to the model, a Skill call of it is refus
 arrives as your prompt, and in a `claude` run that another claude started it lifts nothing. A shell command that runs
 the hook's scripts is refused as well, since the hook's events come from Claude Code.
 
-**Switches.** In the workspace module, `hook: { enabled, block, repeats, commands }`: `enabled: false` turns the hook
-off, `block: false` turns the block off and keeps the message, `repeats` is the repeat that fires (2), and `commands`
-is a list of regular expressions for more commands to count beyond the usual test and build runners. `k doctor` says
+**Switches.** In the workspace module, `hook: { enabled, block, repeats, commands, jobLog }`: `enabled: false` turns
+the hook off, `block: false` turns the block off and keeps the message, `repeats` is the repeat that fires (2),
+`commands` is a list of regular expressions for more commands to count beyond the usual test and build runners, and
+`jobLog` is a heavy queue's job log that failed jobs count from, however they were launched (none by default). `k doctor` says
 when the hook or the block is off. Every fire, block, lift, refused lift and override is a line in `escalate.log` in
 the state folder, with the trigger, the rung and the signature counted. The hook's state files take a lock, so two
 hook calls at one instant do not lose a block or a lift.
