@@ -508,7 +508,7 @@ tap opens are Claude Code's, and every stop shows in `k waiting` and `k board --
 from every Claude Code transcript on this machine and writes it to `<KIRUNAK_HOME>/usage/<date>/`: `calls.jsonl`
 (every call, and a mark for each command, skill or k or git command that says what a session turned to), `report.txt` (with every agent past 100 calls: its type, calls, weight, task and step), `ttl.txt` (the
 week under a 5-minute and a 1-hour cache), `carry.txt`, `writes.txt`, `escalations.txt` (with the steps stopped for
-the owner by reason and by task, each task once however many worktrees it has), `quality.txt` and `.tsv`, `compact.txt`, `replay.txt` and `.tsv` (the handover replayed),
+the owner by reason and by task, each task once however many worktrees it has), `quality.txt` and `.tsv`, `compact.txt`, `replay.txt` and `.tsv` (the handover replayed, and the headless `k run` sessions replayed at kirunak's own 183,000 window beside today's 500,000: their count, both weights and the difference; it sets no window),
 `fable.txt` (each Fable step and agent: its weight, calls, first context, whether it designed, reviewed or took an
 escalation, a `fable-step` agent counted an escalation only after a climb of its step or session in the hour before it,
 and whether its design was redone), `summary.txt`, and `tasks.txt` and `.tsv` (each task's and step's weight, heaviest first, "no task" last, a task's "no step" weight split by what its session was doing: intake, review and merge, k-done, a step's follow-up, other, each kind and "no task" naming its three heaviest sessions). It prints
