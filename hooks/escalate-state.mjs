@@ -628,20 +628,26 @@ export function blockLines({ label, task, rung, subagent = false }) {
 
 // ---- heavy-lock's job log (gulnya/usage-improve-12-13 AC-5) ----
 
-// heavy-lock.mjs writes one row a job that ended to heavy-jobs.jsonl in its home, HEAVY_LOCK_HOME, else ~/.portfolio
-// (gulnya tools/heavy-lock.mjs `paths`): { ts, session, what, kind, repo, minutes, exit, task, step, ... }, `session`
-// being the --session a Claude session passes, its own id. A job run in pieces has a row per piece (`piece`) beside
-// the whole job's; only the whole job's counts.
-export const jobsPath = (env = process.env) => join(env.HEAVY_LOCK_HOME || join(homedir(), '.portfolio'), 'heavy-jobs.jsonl');
+// heavy-lock.mjs writes one row a job that ended to heavy-jobs.jsonl in its home (gulnya tools/heavy-lock.mjs `paths`):
+// { ts, session, what, kind, repo, minutes, exit, task, step, ... }, `session` being the --session a Claude session
+// passes, its own id. A job run in pieces has a row per piece (`piece`) beside the whole job's; only the whole job's
+// counts. The log's path names no folder of kirunak's own: heavy-lock's own env, HEAVY_LOCK_HOME, when set, else the
+// workspace's `hook.jobLog` (k install resolves it into the hook's config), else none, and with none the hook reads no
+// log and reads a failed command as it always did.
+export const jobsPath = (config, env = process.env) => (env.HEAVY_LOCK_HOME ? join(env.HEAVY_LOCK_HOME, 'heavy-jobs.jsonl')
+  : typeof config?.hook?.jobLog === 'string' && config.hook.jobLog ? config.hook.jobLog : null);
 const JOBS_TAIL = 512 * 1024;
 
 /**
- * The job log's rows of `session` written since the session's last read, oldest first; `state.jobs.offset` (the main
- * session's file only, so a row is read once whichever of the session or its subagents reads it) moves past them.
- * With no offset yet, or one past the log's end (a new log), the read starts at the log's last 512 KB, from its first
- * whole line. Only whole lines are read; a line that is not JSON is skipped. A log that cannot be read gives none.
+ * The job log's rows of `session` written since the session's last read, oldest first; `state.jobs` (the main
+ * session's file only, so a row is read once whichever of the session or its subagents reads it) moves past them:
+ * `offset`, the byte read up to, and `ts`, the newest row's time counted, so a log replaced or cut (an offset past its
+ * end, its tail read again) never returns a row at or before it. With no offset yet, or one past the log's end, the
+ * read starts at the log's last 512 KB, from its first whole line. Only whole lines are read; a line that is not JSON
+ * is skipped. No path, or a log that cannot be read, gives none and touches nothing.
  */
 export function newJobs(state, path, session) {
+  if (!path) return [];
   let fd;
   try {
     fd = openSync(path, 'r');
@@ -651,22 +657,26 @@ export function newJobs(state, path, session) {
   try {
     const size = fstatSync(fd).size;
     const kept = state.jobs?.offset;
+    const last = typeof state.jobs?.ts === 'string' ? state.jobs.ts : '';
     const resumed = Number.isInteger(kept) && kept >= 0 && kept <= size;
     const from = resumed ? kept : Math.max(0, size - JOBS_TAIL);
     const buf = Buffer.alloc(size - from);
     readSync(fd, buf, 0, buf.length, from);
     const end = buf.lastIndexOf(0x0a) + 1;
     const start = resumed || from === 0 ? 0 : buf.indexOf(0x0a) + 1;
-    state.jobs = { offset: from + end };
+    state.jobs = { offset: from + end, ts: last };
     if (end <= start) return [];
-    return buf.subarray(start, end).toString('utf8').split('\n').flatMap((line) => {
+    const rows = buf.subarray(start, end).toString('utf8').split('\n').flatMap((line) => {
       try {
         const row = JSON.parse(line);
-        return row && typeof row === 'object' && row.session === session && row.piece == null ? [row] : [];
+        return row && typeof row === 'object' && row.session === session && row.piece == null && typeof row.ts === 'string'
+          && row.ts > last ? [row] : [];
       } catch {
         return [];
       }
     });
+    state.jobs.ts = rows.reduce((m, r) => (r.ts > m ? r.ts : m), last);
+    return rows;
   } catch {
     return [];
   } finally {

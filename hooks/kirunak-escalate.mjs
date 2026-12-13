@@ -13,8 +13,9 @@ import {
 // The escalation hook (approval.md §7). In an interactive session it counts a build or test
 // failing again on the same test or error after an edit, and once, on the configured repeat, tells the session to
 // hand the step one rung up the ladder (AC-8..AC-11). A failed heavy job counts from heavy-lock's own job log, whatever
-// launched it (gulnya/usage-improve-12-13 AC-5); a failed Bash call's command is read only when the log has no row of
-// the session since its last read (a build not run through heavy-lock). It prints nothing unless it fires or hands the
+// launched it (gulnya/usage-improve-12-13 AC-5); a failed Bash call's command is read only when the log has no failed
+// row of the session since its last read (a build not run through heavy-lock), and with no log named (no
+// HEAVY_LOCK_HOME, no `hook.jobLog`) the hook reads commands alone. It prints nothing unless it fires or hands the
 // session the push of a k run it started in the background that stopped for the owner (AC-9, E-16), stays quiet in a
 // k run step, which counts its own failures (E-12), and does nothing at all with `hook.enabled: false`. It imports
 // nothing but node: modules, lib/home.mjs and its rules, because it runs on every failed Bash call (AC-12).
@@ -122,21 +123,24 @@ function countFailure({ input, home, config, command, error, now, sig = signatur
 
 // The jobs heavy-lock ran for this session and logged since the hook last read its log (gulnya/usage-improve-12-13
 // AC-5): each failed one counted under its job's signature, in the file of the session or subagent whose event read
-// it. → { rows: how many rows of the session there were, lines: the first fire's message or null }
+// it. → { failed: how many failed rows of the session there were, lines: the first fire's message or null }
 function fromJobLog(input, home, config, now) {
+  const path = jobsPath(config);
+  if (!path) return { failed: 0, lines: null };
   const rows = withState(home, input.session_id, null, () => {
     const state = readState(home, input.session_id);
-    const before = state.jobs?.offset;
-    const found = newJobs(state, jobsPath(), input.session_id);
-    if (state.jobs?.offset !== before) writeState(home, state);
+    const { offset, ts } = state.jobs ?? {};
+    const found = newJobs(state, path, input.session_id);
+    if (state.jobs?.offset !== offset || state.jobs?.ts !== ts) writeState(home, state);
     return found;
   }) ?? [];
+  const failed = rows.filter(failedJob);
   let lines = null;
-  for (const row of rows.filter(failedJob)) {
+  for (const row of failed) {
     const said = countFailure({ input, home, config, sig: jobSignature(row), now });
     lines ??= said;
   }
-  return { rows: rows.length, lines };
+  return { failed: failed.length, lines };
 }
 
 // The block a failure after the fire sets (approval.md §7). An agent of the rung above that the session
@@ -172,8 +176,8 @@ function editFailed(input, home) {
 
 // A background build's end: counted when it failed and this session noted it at launch; its output is the
 // tail of the file its command sent it to (the note's `output`, AC-6), else of the file the notification names. A noted
-// k run's end: the push its output closes with, when it stopped for the owner (R7.2, E-16). A build the job log counted
-// already (`counted`, AC-5) has only its note taken away. → { lines } of a fire, { push }, or null
+// k run's end: the push its output closes with, when it stopped for the owner (R7.2, E-16). When this read of the job
+// log counted a failed job of the session (`counted`, AC-5), that job is the failure: the note is only taken away. → { lines } of a fire, { push }, or null
 function notified(input, home, config, now, counted = false) {
   const n = notificationOf(input.prompt);
   if (!n?.description) return null;
@@ -515,8 +519,8 @@ function main() {
     editFailed(input, home);
   } else if (event === 'PostToolUseFailure') {
     const jobs = fromJobLog(input, home, config, now);
-    const command = !jobs.rows && commandOf(input.tool_input?.command, config.hook?.commands);
-    const lines = jobs.rows ? jobs.lines : command && countFailure({ input, home, config, command, error: input.error, now });
+    const command = !jobs.failed && commandOf(input.tool_input?.command, config.hook?.commands);
+    const lines = jobs.failed ? jobs.lines : command && countFailure({ input, home, config, command, error: input.error, now });
     if (lines) say(event, lines);
   } else if (event === 'UserPromptExpansion') {
     override(input, home, now);
@@ -524,7 +528,7 @@ function main() {
     if (!input.agent_id) turnOpened(input, home, now);
     if (!notice) return;
     const jobs = fromJobLog(input, home, config, now);
-    const { lines, push } = notified(input, home, config, now, jobs.rows > 0) ?? {};
+    const { lines, push } = notified(input, home, config, now, jobs.failed > 0) ?? {};
     if (jobs.lines ?? lines) say(event, jobs.lines ?? lines);
     // The push is the model's to send, so it goes to the model alone.
     if (push) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: event, additionalContext: pushLines(push).join('\n') } }));
