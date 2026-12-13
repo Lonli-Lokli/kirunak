@@ -21,6 +21,11 @@ import runnerClaude from '../plugins/runner-claude.mjs';
 import { read as readLease } from '../lib/lease.mjs';
 import { sessionLease, wrapped } from '../lib/wrap.mjs';
 import { approvedWorkspace, endedPid, events, fakeClaude, k, KIRUNAK, repeatedWorkspace, sleeper, tempDir } from './helpers.mjs';
+import { jobSignature } from '../hooks/escalate-state.mjs';
+
+// heavy-lock's job log, which k run reads for a [heavy] step's failed job (gulnya/usage-improve-12-13 AC-5), is a
+// folder of this file's own, never the machine's.
+process.env.HEAVY_LOCK_HOME = tempDir('kirunak-run-heavy-');
 
 // The user's settings folder of every step this file runs: empty, so a step's window is the one R7.4 gives with no
 // user window (orchestrator.md §5), whatever this machine's own settings say.
@@ -548,7 +553,7 @@ async function fixFixture(answer, fix) {
   w.ws.builder = { rung: 'opus', tools: ['Read', 'Edit', 'Bash'] };
   const jobs = [];
   heavyGuard(w, jobs, (n) => {
-    const r = answer(n);
+    const r = answer(n, w);
     if (r.exitCode === 0) for (const o of OUTPUTS['S-1']) put(w, o);
     return r;
   });
@@ -612,6 +617,53 @@ test('a heavy step failing unchanged after two fix steps that changed the checko
   const text = progress(w);
   assert.match(text, /S-1-F1 finished\n[^]*S-1-F2 started [^]*S-1-F2 finished\n/);
   assert.ok(!/S-1 failed 2 times/.test(text), 'a failure before a fix that changed the checkout does not count toward its two');
+});
+
+// gulnya/usage-improve-12-13 AC-5: k run's guard counts a [heavy] step's job failing again after one of its fix steps
+// changed the checkout, as the escalation hook counts a build failing again after an edit: a `hook fired` line in
+// escalate.log (escalations.txt's form, from k run), and its next fix step one rung up the ladder.
+const escalateLog = (w) => {
+  const path = join(w.home, 'escalate.log');
+  return existsSync(path) ? readFileSync(path, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : [];
+};
+
+test('a heavy step\'s job failing again after a fix step changed the checkout writes escalate.log\'s fire, and the next fix step runs one rung up (gulnya/usage-improve-12-13 AC-5)', async () => {
+  // The guard's row of each job in heavy-lock's job log, as heavy-lock writes it for a k run step (its session, task
+  // and step), beside a row of another step that failed too.
+  const rows = [];
+  const logged = (n, w2) => {
+    const at = { ts: new Date().toISOString(), session: `kirunak:${w2.id}`, kind: 'gradle-tests', repo: 'words', minutes: 0.01, exit: 1, task: w2.id };
+    rows.push({ ...at, what: 'words engine tests', step: 'S-1' }, { ...at, what: 'the other step', step: 'S-9' });
+    writeFileSync(join(process.env.HEAVY_LOCK_HOME, 'heavy-jobs.jsonl'), rows.map((r) => `${JSON.stringify(r)}\n`).join(''));
+    return RED(n);
+  };
+  const { w, jobs, fixes } = await fixFixture(logged, (step, n, co, w2) => {
+    co.commit(`fix ${n}\n`);
+    put(w2, `steps/${step.env.KIRUNAK_STEP}/report.md`, 'tried\n');
+    return 'nothing';
+  });
+  assert.equal(jobs.length, 3);
+  assert.deepEqual(fixes.map((f) => [f.env.KIRUNAK_STEP, f.model, f.effort]), [['S-1-F1', 'opus', 'high'], ['S-1-F2', 'fable', 'high']]);
+  assert.match(progress(w), /S-1-F2 started \(fable high, session /);
+  const log = escalateLog(w);
+  assert.deepEqual(log.map((l) => [l.trigger, l.session, l.task, l.step, l.rung.from, l.rung.to, l.count, l.signature.kind]), [
+    ['hook fired', `kirunak:${w.id}`, w.id, 'S-1', 'opus', 'fable', 1, 'heavy-job'],
+    ['repeat after fire', `kirunak:${w.id}`, w.id, 'S-1', 'opus', 'fable', 2, 'heavy-job'],
+  ]);
+  assert.equal(log[0].signature.hash, log[1].signature.hash, 'one signature: the step\'s job');
+  assert.deepEqual([log[0].signature.label, log[0].signature.hash], [rows[0].what, jobSignature(rows[0]).hash], 'signed from the guard\'s row of the step');
+  assert.equal(log[0].by, 'k run');
+});
+
+test('one failure whose fix passes climbs nothing: no escalate.log line, the fix step on the builder\'s rung (gulnya/usage-improve-12-13 AC-5)', async () => {
+  const { w, fixes, r } = await fixFixture((n) => (n === 1 ? RED(n) : { exitCode: 0, log: 'green' }), (step, n, co, w2) => {
+    co.commit('fixed\n');
+    put(w2, 'steps/S-1-F1/report.md', 'Fixed the compile error.\n');
+    return 'nothing';
+  });
+  assert.equal(r.states['S-1'], 'done');
+  assert.deepEqual(fixes.map((f) => f.model), ['opus']);
+  assert.deepEqual(escalateLog(w), []);
 });
 
 test('a fix step whose session fails stops the heavy step for the owner with its report: one job (gulnya/usage-improve-11-22 AC-9)', async () => {
